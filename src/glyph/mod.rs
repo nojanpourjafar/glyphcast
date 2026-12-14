@@ -312,3 +312,255 @@ impl GlyphEngine {
         self.cut
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metrics::FlickerMeter;
+
+    /// Fill one analysis cell of `f` from a glyph bitmap, box-downsampled 12x24 -> 4x8 (grey).
+    fn paint(f: &mut Frame, a: &GlyphAtlas, g: u16, cx: usize, cy: usize) {
+        let bm = a.bitmap(g);
+        for y in 0..8usize {
+            for x in 0..4usize {
+                let mut s = 0u32;
+                for (dy, dx) in (0..3).flat_map(|dy| (0..3).map(move |dx| (dy, dx))) {
+                    s += bm[(y * 3 + dy) * 12 + x * 3 + dx] as u32;
+                }
+                let v = (s / 9).min(255) as u8;
+                let o = ((cy * 8 + y) * f.w as usize + cx * 4 + x) * 3;
+                f.data[o..o + 3].fill(v);
+            }
+        }
+    }
+    fn spec(c: u32, r: u32) -> GridSpec {
+        GridSpec { cols: c, rows: r }
+    }
+    fn lcg(s: &mut u64) -> f32 {
+        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((*s >> 33) as f32 / (1u64 << 31) as f32) - 0.5
+    }
+
+    #[test]
+    fn edges_and_dark() {
+        let mut e = GlyphEngine::new(spec(3, 1), Mode::Shape, false, StabiliserCfg::default()).unwrap();
+        let a = GlyphAtlas::new("").unwrap();
+        let mut f = Frame::new(12, 8);
+        paint(&mut f, &a, a.index_of('/').unwrap(), 0, 0);
+        paint(&mut f, &a, a.index_of('\\').unwrap(), 1, 0);
+        let g = e.process(&f).unwrap();
+        assert_eq!(e.atlas().ch(g.glyph[0]), '/');
+        assert_eq!(e.atlas().ch(g.glyph[1]), '\\');
+        assert_eq!(e.atlas().ch(g.glyph[2]), ' ', "uniform dark picks space");
+        assert!(e.process(&Frame::new(4, 8)).is_err());
+    }
+
+    fn noisy(seed: &mut u64, amp: f32, base: &[u8]) -> Frame {
+        let mut f = Frame::new(80, 80);
+        for (o, b) in f.data.iter_mut().zip(base) {
+            *o = (*b as f32 + lcg(seed) * amp).clamp(0.0, 255.0) as u8;
+        }
+        f
+    }
+    fn base_img() -> Vec<u8> {
+        // diagonal gradient with a hard diagonal edge, grey
+        (0..80 * 80 * 3)
+            .map(|i| {
+                let (x, y) = ((i / 3) % 80, (i / 3) / 80);
+                if (x + y) % 40 < 20 { 40 + (x * 2) as u8 } else { 200 - y as u8 }
+            })
+            .collect()
+    }
+    fn run(mode: Mode, stab: bool, amp: f32) -> (f64, f64) {
+        let mut e = GlyphEngine::new(spec(20, 10), mode, stab, StabiliserCfg::default()).unwrap();
+        let (base, mut seed, mut m) = (base_img(), 7u64, FlickerMeter::default());
+        for _ in 0..60 {
+            m.push(&e.process(&noisy(&mut seed, amp, &base)).unwrap());
+        }
+        (m.mean(), m.max())
+    }
+
+    #[test]
+    fn stabilised_shape_flickers_half_of_brightness_baseline() {
+        let (base, _) = run(Mode::Brightness, false, 60.0);
+        let (stab, _) = run(Mode::Shape, true, 60.0);
+        eprintln!("baseline={base:.4} stabilised={stab:.4}");
+        assert!(base > 0.05, "noise must actually flicker the baseline");
+        assert!(stab <= 0.5 * base, "{stab} vs {base}");
+    }
+
+    #[test]
+    fn hysteresis_holds_then_switches() {
+        let a = GlyphAtlas::new("").unwrap();
+        let (g1, g2) = (a.index_of('/').unwrap(), a.index_of('\\').unwrap());
+        let mut e = GlyphEngine::new(spec(1, 1), Mode::Shape, true, StabiliserCfg::default()).unwrap();
+        let mut f = Frame::new(4, 8);
+        paint(&mut f, &a, g1, 0, 0);
+        assert_eq!(e.process(&f).unwrap().glyph[0], g1);
+        // small perturbation keeps the glyph
+        for p in f.data.iter_mut().step_by(7) {
+            *p = p.saturating_add(12);
+        }
+        assert_eq!(e.process(&f).unwrap().glyph[0], g1);
+        // large change (other diagonal) switches within a few frames
+        paint(&mut f, &a, g2, 0, 0);
+        let mut got = 0;
+        for _ in 0..4 {
+            got = e.process(&f).unwrap().glyph[0];
+        }
+        assert_eq!(got, g2);
+    }
+
+    #[test]
+    fn scene_cut_resets_all_cells() {
+        let mut e = GlyphEngine::new(spec(20, 10), Mode::Shape, true, StabiliserCfg::default()).unwrap();
+        let mut seed = 3u64;
+        let base = base_img();
+        for _ in 0..5 {
+            e.process(&noisy(&mut seed, 10.0, &base)).unwrap();
+            assert!(!e.last_was_cut());
+        }
+        let prev = e.process(&noisy(&mut seed, 10.0, &base)).unwrap();
+        let mut s2 = 99u64; // unrelated content: random 2x3 levels per cell, mean luma shifted
+        let mut inv = vec![0u8; base.len()];
+        for c in 0..200usize {
+            let lv: Vec<u8> = (0..6).map(|_| ((lcg(&mut s2) + 0.5) * 255.0) as u8).collect();
+            for y in 0..8usize {
+                for x in 0..4usize {
+                    let sm = [0, 0, 0, 1, 1, 2, 2, 2][y] * 2 + x / 2;
+                    let o = (((c / 20) * 8 + y) * 80 + (c % 20) * 4 + x) * 3;
+                    inv[o..o + 3].fill(lv[sm]);
+                }
+            }
+        }
+        let cur = e.process(&noisy(&mut seed, 10.0, &inv)).unwrap();
+        assert!(e.last_was_cut());
+        let fl = crate::metrics::flicker(&prev, &cur);
+        assert!(fl >= 0.9, "cut flicker {fl}");
+    }
+
+    #[test]
+    fn same_luma_different_structure_cuts() {
+        let mut e = GlyphEngine::new(spec(20, 10), Mode::Shape, true, StabiliserCfg::default()).unwrap();
+        let mk = |vert: bool| {
+            let mut f = Frame::new(80, 80);
+            for (i, p) in f.data.chunks_mut(3).enumerate() {
+                let (x, y) = (i % 80, i / 80);
+                p.fill(if (if vert { x % 4 } else { y % 8 / 2 }) < 2 { 200 } else { 50 });
+            }
+            f
+        };
+        e.process(&mk(true)).unwrap();
+        e.process(&mk(true)).unwrap();
+        assert!(!e.last_was_cut());
+        e.process(&mk(false)).unwrap();
+        assert!(e.last_was_cut(), "equal mean luma, different structure");
+    }
+
+    #[test]
+    fn colour_ema_cuts_shimmer() {
+        let var = |stab: bool| {
+            let mut e = GlyphEngine::new(spec(20, 10), Mode::Shape, stab, StabiliserCfg::default()).unwrap();
+            let (base, mut seed) = (base_img(), 5u64);
+            let (mut sum, mut sq, mut n) = (0f64, 0f64, 0f64);
+            for k in 0..40 {
+                let g = e.process(&noisy(&mut seed, 60.0, &base)).unwrap();
+                if k >= 10 {
+                    let v = g.fg[105][0] as f64;
+                    sum += v;
+                    sq += v * v;
+                    n += 1.0;
+                }
+            }
+            sq / n - (sum / n) * (sum / n)
+        };
+        let (raw, smooth) = (var(false), var(true));
+        assert!(smooth < 0.7 * raw, "{smooth} vs {raw}");
+    }
+
+    fn s2(colors: ColorMode, detail: Detail) -> EngineOpts {
+        EngineOpts { colors, detail, ..EngineOpts::default_s2() }
+    }
+    /// Left half of each 4x8 block dark (20), right half bright (230), noise `amp`; `w` x `h` px.
+    fn twotone(w: u32, h: u32, amp: f32, seed: &mut u64) -> Frame {
+        let mut f = Frame::new(w, h);
+        for (i, p) in f.data.chunks_mut(3).enumerate() {
+            let x = i % w as usize;
+            let base = if x % 4 < 2 { [220.0, 150.0, 60.0] } else { [30.0, 20.0, 10.0] };
+            for c in 0..3 {
+                p[c] = (base[c] + lcg(seed) * amp).clamp(0.0, 255.0) as u8;
+            }
+        }
+        f
+    }
+    /// Render the cell colours the way the renderer would, as a flat-colour check: mean of
+    /// fg*ink + bg*(1-ink) over the cell.
+    fn cell_mean(e: &GlyphEngine, g: &CellGrid, i: usize) -> [f32; 3] {
+        let cov: f32 = e.atlas().cov(g.glyph[i]).iter().sum::<f32>() / 32.0;
+        std::array::from_fn(|c| g.fg[i][c] as f32 * cov + g.bg[i][c] as f32 * (1.0 - cov))
+    }
+
+    #[test]
+    fn fgbg_beats_fg_only_on_two_tone() {
+        let sp = spec(4, 2);
+        let mut seed = 1u64;
+        let f = twotone(16, 16, 0.0, &mut seed);
+        let err = |colors| {
+            let mut e = GlyphEngine::with_opts(sp, Mode::Shape, false, StabiliserCfg::default(), s2(colors, Detail::Fixed)).unwrap();
+            let g = e.process(&f).unwrap();
+            let src = [125.0f32, 85.0, 35.0];
+            (0..8).map(|i| {
+                let m = cell_mean(&e, &g, i);
+                (0..3).map(|c| (m[c] - src[c]).abs()).sum::<f32>()
+            }).sum::<f32>()
+        };
+        let (fg, fgbg) = (err(ColorMode::Fg), err(ColorMode::FgBg));
+        assert!(fgbg < fg, "fgbg {fgbg} vs fg {fg}");
+    }
+
+    #[test]
+    fn detailed_cell_splits_flat_does_not_and_is_stable() {
+        let sp = spec(2, 1);
+        let mut e = GlyphEngine::with_opts(sp, Mode::Shape, true, StabiliserCfg::default(), s2(ColorMode::FgBg, Detail::Adaptive)).unwrap();
+        let mut seed = 2u64;
+        let mk = |seed: &mut u64, amp: f32| {
+            // cell 0: black/white quadrants (detail); cell 1: flat grey
+            let mut f = Frame::new(16, 16);
+            for (i, p) in f.data.chunks_mut(3).enumerate() {
+                let (x, y) = (i % 16, i / 16);
+                let v = if x >= 8 { 128.0 } else if (x < 4) == (y < 8) { 240.0 } else { 15.0 };
+                p.fill((v + lcg(seed) * amp).clamp(0.0, 255.0) as u8);
+            }
+            f
+        };
+        for _ in 0..30 {
+            let g = e.process(&mk(&mut seed, 40.0)).unwrap();
+            assert!(g.split[0] && !g.split[1]);
+        }
+        // changing every pixel's noise leaves the glyph choice stable
+        let (a, b) = (e.process(&mk(&mut seed, 40.0)).unwrap(), e.process(&mk(&mut seed, 40.0)).unwrap());
+        assert_eq!(crate::metrics::flicker(&a, &b), 0.0);
+    }
+
+    #[test]
+    fn fgbg_keeps_glyphs_legible() {
+        let sp = spec(20, 10);
+        let mut e = GlyphEngine::with_opts(sp, Mode::Shape, false, StabiliserCfg::default(), s2(ColorMode::FgBg, Detail::Fixed)).unwrap();
+        let mut seed = 4u64;
+        let g = e.process(&noisy(&mut seed, 20.0, &base_img())).unwrap();
+        let c = crate::metrics::glyph_contrast(&g, e.atlas());
+        assert!(c >= 0.35, "contrast {c}");
+        // and a mean-preserving fg-only look is not required: dark flat cells stay dark
+        let dark = e.process(&Frame::new(80, 80)).unwrap();
+        assert!(dark.bg.iter().all(|b| *b == [0, 0, 0]));
+    }
+
+    #[test]
+    fn flat_bright_cell_uses_quiet_glyph() {
+        let mut e = GlyphEngine::new(spec(1, 1), Mode::Shape, true, StabiliserCfg::default()).unwrap();
+        let mut f = Frame::new(4, 8);
+        f.data.fill(230);
+        let g = e.process(&f).unwrap().glyph[0];
+        assert!(e.atlas().is_quiet(g), "got {:?}", e.atlas().ch(g));
+    }
+}
