@@ -2,6 +2,8 @@
 
 Turns any video into a colour ASCII art video. I made it for music videos: you give it the mp4, it gives you back the same video drawn entirely in text characters, colours kept, original audio on top.
 
+**Try it in your browser: https://nojanpourjafar.github.io/glyphcast/** (runs entirely in the tab with WebAssembly, nothing gets uploaded)
+
 Most ascii video converters I tried pick each character by brightness only, so outlines go mushy and the characters shimmer from one frame to the next. This one tries to fix both.
 
 ## how it works
