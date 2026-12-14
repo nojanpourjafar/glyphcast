@@ -5,9 +5,23 @@ edition = "2021"
 description = "Turn video into sharp, stable, full-colour ASCII-art video"
 license = "MIT"
 
+[features]
+# cli: ffmpeg pipeline + binary + threads. web: wasm bindings for the browser build.
+default = ["cli"]
+cli = ["dep:rayon"]
+web = ["dep:wasm-bindgen"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "glyphcast"
+required-features = ["cli"]
+
 [dependencies]
 fontdue = "0.9"
-rayon = "1"
+rayon = { version = "1", optional = true }
+wasm-bindgen = { version = "=0.2.130", optional = true }
 
 [profile.release]
 opt-level = 3

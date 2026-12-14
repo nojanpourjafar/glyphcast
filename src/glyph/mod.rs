@@ -1,7 +1,7 @@
 //! Glyph engine: picks a glyph and colours for every cell of a frame.
 //! Suggested files: atlas.rs, features.rs, matcher.rs, stabiliser.rs (declare them here).
 use crate::types::*;
-use rayon::prelude::*;
+use crate::par::*;
 
 mod atlas;
 mod features;

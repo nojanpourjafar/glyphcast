@@ -1,7 +1,7 @@
 //! Renderer: CellGrid -> output-resolution rgb24 frame.
 use crate::glyph::GlyphAtlas;
 use crate::types::*;
-use rayon::prelude::*;
+use crate::par::*;
 
 /// Fills `out` (size = GridSpec::output_size()): per cell, pixel = bg + (fg - bg) * coverage/255.
 /// Parallel over cell rows with rayon. Err if out/grid sizes disagree.
