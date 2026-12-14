@@ -13,10 +13,10 @@
 <main>
 <header>
   <h1>glyph<span>cast</span></h1>
-  <p class="tag">runs in this tab. nothing is uploaded.</p>
+  <p class="tag">runs in this tab. nothing is uploaded. <a href="https://github.com/nojanpourjafar/glyphcast">source</a></p>
 </header>
 
-<p class="lead">this turns any video into the same video drawn in text characters, colours kept, your sound on top. pick a clip, tune it on one frame, then export.</p>
+<p class="lead">this turns any video into the same video drawn in text characters, colours kept, your sound on top.</p>
 
 <div class="drop" id="drop">
   <p>drop a video here, or <button type="button" class="text" id="pick">pick one</button>, or <button type="button" class="text" id="sample">try a sample</button>.</p>
@@ -26,61 +26,61 @@
 <p class="error" id="error" role="alert" hidden></p>
 
 <figure class="demo" id="demo">
-  <video id="demo-video" src="demo.mp4" poster="demo-poster.jpg" muted loop playsinline preload="auto" aria-label="a looping example: a colourful zoom drawn entirely in text characters"></video>
-  <figcaption>what you get: a test clip, drawn in text. this is already the output.</figcaption>
+  <video id="demo-video" src="demo.mp4" poster="demo-poster.jpg" muted loop playsinline preload="auto" aria-label="a looping example: drifting colour blobs and a pulsing ring drawn entirely in text characters"></video>
+  <figcaption>a test clip, drawn in text. this is already the output.</figcaption>
 </figure>
 
 <div class="work" id="work" hidden>
-  <section aria-labelledby="h-preview" id="stage-section">
-    <h2 id="h-preview"><small>01 / preview</small>the frame, as text</h2>
-    <fieldset class="seg">
-      <legend class="vh">view</legend>
-      <label><input type="radio" name="view" id="view-ascii" checked><span>ascii</span></label><label><input type="radio" name="view" id="view-original"><span>original</span></label><label><input type="radio" name="view" id="view-split"><span>split</span></label>
-    </fieldset>
-    <figure>
-      <div class="mat" id="stage" data-view="ascii">
-        <canvas id="preview" aria-label="the current frame redrawn as coloured text characters"></canvas>
-        <canvas id="original" aria-label="the current frame, original"></canvas>
-      </div>
-      <figcaption aria-live="polite"><span id="caption-frame">frame 0</span><span id="caption-size"></span></figcaption>
-    </figure>
-    <input type="range" id="scrub" min="0" max="0" value="0" aria-label="scrub through the video" style="margin-top:8px">
+  <section aria-labelledby="h-preview" class="stage-wrap">
+    <h2 id="h-preview" class="vh">preview</h2>
+    <div class="bar">
+      <fieldset class="seg">
+        <legend class="vh">view</legend>
+        <label><input type="radio" name="view" id="view-ascii" checked><span>ascii</span></label><label><input type="radio" name="view" id="view-original"><span>original</span></label><label><input type="radio" name="view" id="view-split"><span>split</span></label>
+      </fieldset>
+      <p class="status" aria-live="polite"><span id="caption-frame">frame 0</span> <span id="caption-size"></span></p>
+    </div>
+    <div class="mat" id="stage" data-view="ascii">
+      <canvas id="preview" aria-label="the current frame redrawn as text characters"></canvas>
+      <canvas id="original" aria-label="the current frame, original"></canvas>
+    </div>
+    <input type="range" id="scrub" min="0" max="0" value="0" aria-label="scrub through the video">
   </section>
 
-  <section aria-labelledby="h-set">
-    <h2 id="h-set"><small>02 / settings</small>how it looks</h2>
-    <dl>
-      <div class="row"><dt id="l-cols">cols</dt><dd><input type="range" id="cols" min="40" max="200" value="120" aria-labelledby="l-cols" aria-describedby="cols-out"><output id="cols-out">120 characters wide</output></dd></div>
-      <div class="row"><dt id="l-sty">style</dt><dd role="radiogroup" aria-labelledby="l-sty"><label><input type="radio" name="style" id="style-ramp" checked> ascii ramp</label><label><input type="radio" name="style" id="style-shape"> letter shapes</label></dd></div>
-      <div class="row"><dt id="l-col">colours</dt><dd role="radiogroup" aria-labelledby="l-col"><label><input type="radio" name="colors" id="colors-fgbg"> text + background</label><label><input type="radio" name="colors" id="colors-fg" checked> text on black</label></dd></div>
-      <div class="row"><dt id="l-det">detail</dt><dd role="radiogroup" aria-labelledby="l-det"><label><input type="radio" name="detail" id="detail-adaptive" checked> adaptive</label><label><input type="radio" name="detail" id="detail-fixed"> fixed</label></dd></div>
-      <div class="row"><dt id="l-glow">glow</dt><dd><input type="range" id="glow" min="0" max="1" step="0.05" value="0.7" aria-labelledby="l-glow"></dd></div>
-      <div class="row"><dt>stabilise</dt><dd><label><input type="checkbox" id="stabilise" checked> keep characters still between frames</label></dd></div>
-    </dl>
+  <section aria-labelledby="h-set" class="panel">
+    <h2 id="h-set" class="label">settings</h2>
+    <div class="ctl"><span class="k" id="l-sty">style</span><div class="seg" role="radiogroup" aria-labelledby="l-sty"><label><input type="radio" name="style" id="style-ramp" checked><span>ascii ramp</span></label><label><input type="radio" name="style" id="style-shape"><span>letters</span></label></div></div>
+    <div class="ctl"><span class="k" id="l-col">colours</span><div class="seg" role="radiogroup" aria-labelledby="l-col"><label><input type="radio" name="colors" id="colors-fgbg"><span>text + bg</span></label><label><input type="radio" name="colors" id="colors-fg" checked><span>on black</span></label></div></div>
+    <div class="ctl"><span class="k" id="l-det">detail</span><div class="seg" role="radiogroup" aria-labelledby="l-det"><label><input type="radio" name="detail" id="detail-adaptive" checked><span>adaptive</span></label><label><input type="radio" name="detail" id="detail-fixed"><span>fixed</span></label></div></div>
+    <div class="ctl"><span class="k" id="l-cols">cols</span><div><input type="range" id="cols" min="40" max="200" value="120" aria-labelledby="l-cols" aria-describedby="cols-out"><output id="cols-out">120 characters wide</output></div></div>
+    <div class="ctl"><span class="k" id="l-glow">glow</span><input type="range" id="glow" min="0" max="1" step="0.05" value="0.7" aria-labelledby="l-glow"></div>
+    <div class="ctl"><span class="k">still</span><label class="chk"><input type="checkbox" id="stabilise" checked> keep characters steady between frames</label></div>
     <div class="export">
       <button type="button" class="primary" id="export" disabled>export video</button>
-      <p class="status" style="margin-top:8px">webm, with the original sound. mp4 where your browser can. it renders in real time, so keep this tab in front.</p>
+      <div id="export-run" aria-live="polite" hidden>
+        <progress id="progress" value="0" max="100" aria-label="export progress"></progress>
+        <p class="status"><span id="progress-text">rendering 0%</span> <button type="button" class="text" id="cancel">cancel</button></p>
+      </div>
+      <a class="btn" id="download" href="#" hidden>download</a>
+      <p class="status">webm with the original sound, mp4 where your browser can. it renders in real time, so keep this tab in front.</p>
+      <p class="status" id="privacy-note">your video is drawn in this tab with webassembly. no upload, no account.</p>
     </div>
-    <div class="export" id="export-run" aria-live="polite" hidden>
-      <progress id="progress" value="0" max="100" aria-label="export progress"></progress>
-      <p class="status"><span id="progress-text">rendering 0%</span> <button type="button" class="text" id="cancel">cancel</button></p>
-    </div>
-    <a class="btn" id="download" href="#" hidden>download</a>
   </section>
 </div>
 
-<p class="privacy" id="privacy-note">your video is read and drawn in this tab with webassembly. no upload, no account, no tracking. close the tab and it's gone.</p>
+<section class="how" aria-labelledby="h-how">
+  <h2 id="h-how">how it works</h2>
+  <ol>
+    <li>your browser decodes the video into frames.</li>
+    <li>each frame gets an edge-preserving blur and a local contrast boost, then is cut into a grid of small cells.</li>
+    <li>each cell picks a character from <code>.:-=+o0#</code> by how bright it is. strong outlines get a line character instead, pointing the way the edge runs, so a diagonal becomes <code>/</code>.</li>
+    <li>a character only changes when the new one wins by a clear margin. that stops the shimmer.</li>
+    <li>each character is drawn in the colour of that spot in the video, toned down a little, on black. then a soft glow goes over the frame.</li>
+    <li>the frames are re-encoded, with your original sound, into a file you download.</li>
+  </ol>
+</section>
 
-<h2><small>03 / how it works</small>what happens to each frame</h2>
-<ol>
-  <li>your browser decodes the video into frames.</li>
-  <li>each frame is cut into a grid of cells. i compare each cell's little shape to every character in the font and pick the closest, so a diagonal edge becomes <code>/</code>, not whichever letter is the right brightness.</li>
-  <li>a character only changes when the new one wins by a clear margin. that stops the shimmer.</li>
-  <li>each cell gets a text colour and a dimmed background colour. busy cells split into four smaller characters.</li>
-  <li>the frames are re-encoded, with your original sound, into a file you download.</li>
-</ol>
-
-<footer><span>made by nojan. dejavu sans mono draws the characters.</span><a href="https://github.com/nojanpourjafar/glyphcast">source on github</a></footer>
+<footer><span>made by nojan. dejavu sans mono draws the characters.</span></footer>
 </main>
 <script>if(!matchMedia("(prefers-reduced-motion: reduce)").matches)document.getElementById("demo-video").play().catch(()=>{})</script>
 <script type="module" src="app.js"></script>
