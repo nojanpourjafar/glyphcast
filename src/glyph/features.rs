@@ -77,3 +77,16 @@ pub fn fgbg(frame: &Frame, cx: usize, cy: usize, cov: &[f32; 32]) -> ([f32; 3], 
     }
     (fs.map(|v| v / fw), bs.map(|v| v / bw))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn uniform_cell() {
+        let mut f = Frame::new(AN_CELL_W, AN_CELL_H);
+        f.data.fill(255);
+        let c = cell(&f, 0, 0);
+        assert!(c.raw.iter().all(|v| (v - 1.0).abs() < 1e-3));
+        assert!((c.mean - 1.0).abs() < 1e-3);
+    }
+}
