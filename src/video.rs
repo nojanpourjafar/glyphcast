@@ -233,7 +233,8 @@ impl FrameWriter {
                 c.args(["-c:v", "h264_videotoolbox", "-b:v", "12M"])
             }
         };
-        c.args(["-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest", "-movflags", "+faststart"])
+        // no -shortest: older ffmpeg drops the last video frame(s) with it when the audio ends a hair early
+        c.args(["-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart"])
             .arg(output)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
