@@ -150,3 +150,35 @@ fn output_equal_to_input_is_refused() {
     assert!(e.contains("same file"), "{e}");
     assert_eq!(std::fs::metadata(&input).unwrap().len(), before);
 }
+
+fn s2(c: &Path, tag: &str, colors: ColorMode, detail: Detail) -> glyphcast::metrics::Stats {
+    let mut o = opts(c, tag, Mode::Shape, true);
+    (o.colors, o.detail, o.quality_stats) = (colors, detail, true);
+    run(&o).unwrap()
+}
+
+/// Two-colour cells cut colour error by 25% at no more than 1.5x wall time.
+#[test]
+fn fgbg_colour_error_and_time() {
+    if !have_ffmpeg() { eprintln!("skip: no ffmpeg"); return; }
+    let c = clip("static");
+    let fg = s2(&c, "colour-fg", ColorMode::Fg, Detail::Fixed);
+    let bg = s2(&c, "colour-fgbg", ColorMode::FgBg, Detail::Fixed);
+    assert!(bg.colour_err <= 0.75 * fg.colour_err, "colour_err fgbg {} vs fg {}", bg.colour_err, fg.colour_err);
+    // wall time includes ffprobe/clip startup, so allow slack on a 2 s clip
+    assert!(bg.wall_s <= 1.5 * fg.wall_s + 0.5, "wall fgbg {} vs fg {}", bg.wall_s, fg.wall_s);
+}
+
+/// Adaptive detail beats the fixed grid on edge fidelity; flicker stays at most half the baseline.
+#[test]
+fn adaptive_edges_and_flicker() {
+    if !have_ffmpeg() { eprintln!("skip: no ffmpeg"); return; }
+    for kind in ["static", "pan"] {
+        let c = clip(kind);
+        let fixed = s2(&c, "detail-fixed", ColorMode::FgBg, Detail::Fixed);
+        let ad = s2(&c, "detail-ad", ColorMode::FgBg, Detail::Adaptive);
+        let base = run(&opts(&c, "detail-base", Mode::Brightness, false)).unwrap();
+        assert!(ad.edge_corr > fixed.edge_corr, "{kind}: edge adaptive {} vs fixed {}", ad.edge_corr, fixed.edge_corr);
+        assert!(ad.mean_flicker <= 0.5 * base.mean_flicker + 1e-9, "{kind}: flicker {} vs base {}", ad.mean_flicker, base.mean_flicker);
+    }
+}
