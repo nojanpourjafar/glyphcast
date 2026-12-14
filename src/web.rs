@@ -1,7 +1,7 @@
 //! Browser bindings (feature `web`, target wasm32). The page draws each video frame onto a canvas of
 //! `analysis_width() x analysis_height()` pixels, passes its RGBA bytes to `process_rgba`, and paints the
 //! returned RGBA frame (`width() x height()`) on the preview canvas.
-use crate::glyph::{EngineOpts, GlyphEngine, Mode, StabiliserCfg};
+use crate::glyph::{EngineOpts, GlyphEngine, Mode, StabiliserCfg, Style};
 use crate::render::render;
 use crate::types::*;
 use wasm_bindgen::prelude::*;
@@ -11,7 +11,7 @@ pub struct Engine {
     eng: GlyphEngine,
     spec: GridSpec,
     detail: Detail,
-    cfg: (ColorMode, Detail),
+    cfg: (ColorMode, Detail, Style),
     out: Frame,
     inp: Frame,
 }
@@ -24,10 +24,10 @@ fn js(e: Box<dyn std::error::Error + Send + Sync>) -> JsError {
 
 #[wasm_bindgen]
 impl Engine {
-    /// `colors`: 0 = fg only, 1 = fg+bg. `detail`: 0 = fixed, 1 = adaptive. `src_w/src_h`: the video's pixel size
+    /// `colors`: 0 = fg only, 1 = fg+bg. `detail`: 0 = fixed, 1 = adaptive. `style`: 0 = letter shapes, 1 = ascii ramp. `src_w/src_h`: the video's pixel size
     /// (only the aspect ratio matters).
     #[wasm_bindgen(constructor)]
-    pub fn new(cols: u32, colors: u8, detail: u8, src_w: u32, src_h: u32) -> R<Engine> {
+    pub fn new(cols: u32, colors: u8, detail: u8, style: u8, src_w: u32, src_h: u32) -> R<Engine> {
         if cols == 0 || src_w == 0 || src_h == 0 {
             return Err(JsError::new("cols and video size must be non-zero"));
         }
@@ -44,11 +44,12 @@ impl Engine {
             if colors == 0 { ColorMode::Fg } else { ColorMode::FgBg },
             if detail == 0 { Detail::Fixed } else { Detail::Adaptive },
         );
-        let opts = EngineOpts { colors: cm, detail: dt, ..EngineOpts::default_s2() };
+        let st = if style == 0 { Style::Shape } else { Style::Ramp };
+        let opts = EngineOpts { colors: cm, detail: dt, style: st, ..EngineOpts::default_s2() };
         let eng = GlyphEngine::with_opts(spec, Mode::Shape, true, StabiliserCfg::default(), opts).map_err(js)?;
         let (aw, ah) = spec.analysis_size_for(dt);
         let (ow, oh) = spec.output_size();
-        Ok(Engine { eng, spec, detail: dt, cfg: (cm, dt), out: Frame::new(ow, oh), inp: Frame::new(aw, ah) })
+        Ok(Engine { eng, spec, detail: dt, cfg: (cm, dt, st), out: Frame::new(ow, oh), inp: Frame::new(aw, ah) })
     }
     /// Size of the RGBA frame the page must pass in.
     pub fn analysis_width(&self) -> u32 {
@@ -66,7 +67,7 @@ impl Engine {
     }
     /// Forget temporal state (call after a seek, so the stabiliser does not blend unrelated frames).
     pub fn reset(&mut self) -> R<()> {
-        let opts = EngineOpts { colors: self.cfg.0, detail: self.cfg.1, ..EngineOpts::default_s2() };
+        let opts = EngineOpts { colors: self.cfg.0, detail: self.cfg.1, style: self.cfg.2, ..EngineOpts::default_s2() };
         self.eng = GlyphEngine::with_opts(self.spec, Mode::Shape, true, StabiliserCfg::default(), opts).map_err(js)?;
         Ok(())
     }

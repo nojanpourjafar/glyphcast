@@ -1,5 +1,5 @@
 //! End-to-end tests on lavfi-generated clips (never committed). Skipped if ffmpeg is missing.
-use glyphcast::glyph::{Mode, StabiliserCfg};
+use glyphcast::glyph::{Mode, StabiliserCfg, Style};
 use glyphcast::pipeline::{run, Options};
 use glyphcast::types::{ColorMode, Detail};
 use glyphcast::video::{ffmpeg_path, probe, stream_durations, Encoder};
@@ -77,6 +77,7 @@ fn opts(input: &Path, tag: &str, mode: Mode, stabilize: bool) -> Options {
         encoder: Encoder::X264,
         colors: ColorMode::Fg,
         detail: Detail::Fixed,
+        style: Style::Shape, // edge/flicker checks are about shape fidelity; ramp has its own smoke test
         quality_stats: false,
     }
 }
@@ -192,4 +193,13 @@ fn portrait_output_is_capped() {
     run(&o).unwrap();
     let i = probe(&o.output).unwrap();
     assert!(i.width.max(i.height) <= 1920 && i.width.is_multiple_of(2) && i.height.is_multiple_of(2), "{}x{}", i.width, i.height);
+}
+
+#[test]
+fn ramp_style_renders() {
+    if !have_ffmpeg() { eprintln!("skip: no ffmpeg"); return; }
+    let mut o = opts(&clip("static"), "ramp", Mode::Shape, true);
+    o.style = Style::Ramp;
+    let s = run(&o).unwrap();
+    assert!(s.frames > 0 && s.mean_flicker < 0.5, "ramp: {} frames, flicker {}", s.frames, s.mean_flicker);
 }

@@ -1,16 +1,17 @@
 //! CLI. glyphcast IN -o OUT [--cols N] [--mode shape|brightness] [--no-stabilize]
 //! [--encoder x264|vt] [--stats]. Plain std::env::args parsing; exit 2 on usage error.
-use glyphcast::glyph::{Mode, StabiliserCfg};
+use glyphcast::glyph::{Mode, StabiliserCfg, Style};
 use glyphcast::pipeline::{run, Options};
 use glyphcast::types::{ColorMode, Detail};
 use glyphcast::video::Encoder;
 use std::process::exit;
 
-const USAGE: &str = "usage: glyphcast IN -o OUT [--cols N] [--mode shape|brightness] [--no-stabilize] [--encoder x264|vt] [--colors fg|fgbg] [--detail adaptive|fixed] [--stats]";
+const USAGE: &str = "usage: glyphcast IN -o OUT [--cols N] [--mode shape|brightness] [--no-stabilize] [--encoder x264|vt] [--colors fg|fgbg] [--detail adaptive|fixed] [--style ramp|shape] [--stats]";
 
 fn parse() -> Result<(Options, bool), String> {
     let mut a = std::env::args().skip(1);
     let (mut input, mut output, mut stats) = (None, None, false);
+    let mut colors = None;
     let mut o = Options {
         input: Default::default(),
         output: Default::default(),
@@ -21,6 +22,7 @@ fn parse() -> Result<(Options, bool), String> {
         encoder: Encoder::X264,
         colors: ColorMode::FgBg,
         detail: Detail::Adaptive,
+        style: Style::Ramp,
         quality_stats: false,
     };
     while let Some(arg) = a.next() {
@@ -43,17 +45,24 @@ fn parse() -> Result<(Options, bool), String> {
                 }
             }
             "--colors" => {
-                o.colors = match val("--colors")?.as_str() {
+                colors = Some(match val("--colors")?.as_str() {
                     "fg" => ColorMode::Fg,
                     "fgbg" => ColorMode::FgBg,
                     m => return Err(format!("unknown colors `{m}` (fg|fgbg)")),
-                }
+                })
             }
             "--detail" => {
                 o.detail = match val("--detail")?.as_str() {
                     "adaptive" => Detail::Adaptive,
                     "fixed" => Detail::Fixed,
                     m => return Err(format!("unknown detail `{m}` (adaptive|fixed)")),
+                }
+            }
+            "--style" => {
+                o.style = match val("--style")?.as_str() {
+                    "ramp" => Style::Ramp,
+                    "shape" => Style::Shape,
+                    m => return Err(format!("unknown style `{m}` (ramp|shape)")),
                 }
             }
             "--no-stabilize" => o.stabilize = false,
@@ -66,6 +75,8 @@ fn parse() -> Result<(Options, bool), String> {
     if o.cols == 0 {
         return Err("--cols must be at least 1".into());
     }
+    // ramp looks best as text on black; shape keeps the two-colour default
+    o.colors = colors.unwrap_or(if o.style == Style::Ramp { ColorMode::Fg } else { ColorMode::FgBg });
     o.quality_stats = stats;
     o.input = input.ok_or("missing input file")?.into();
     o.output = output.ok_or("missing -o OUT")?.into();

@@ -1,5 +1,5 @@
 //! Pipeline: reader thread -> engine (rayon) -> render -> writer thread.
-use crate::glyph::{EngineOpts, GlyphEngine, Mode, StabiliserCfg};
+use crate::glyph::{EngineOpts, GlyphEngine, Mode, StabiliserCfg, Style};
 use crate::metrics::{colour_error, edge_correlation, glyph_contrast, FlickerMeter, Stats};
 use crate::render::render;
 use crate::types::*;
@@ -23,6 +23,7 @@ pub struct Options {
     pub encoder: Encoder,
     pub colors: ColorMode,
     pub detail: Detail,
+    pub style: Style,
     /// Compute colour_err / edge_corr on every 10th frame (--stats only; costs render-side time).
     pub quality_stats: bool,
 }
@@ -49,7 +50,7 @@ pub fn run(opts: &Options) -> Result<Stats> {
         opts.mode,
         opts.stabilize,
         opts.stab,
-        EngineOpts { colors: opts.colors, detail: opts.detail, ..EngineOpts::default_s2() },
+        EngineOpts { colors: opts.colors, detail: opts.detail, style: opts.style, ..EngineOpts::default_s2() },
     )?;
     let mut reader = FrameReader::open(&opts.input, &info, an)?;
     let mut writer = FrameWriter::create(&opts.output, &opts.input, out_size, info.fps, opts.encoder)?;
