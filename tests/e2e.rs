@@ -120,3 +120,21 @@ fn e2e_brightness_av_and_frame_count() {
     assert!(a.is_some() && (v - a.unwrap()).abs() < 1.0 / FPS, "av delta {} s", s.av_delta_s);
     assert!(s.av_delta_s.abs() < 1.0 / FPS);
 }
+
+/// Shape + stabiliser vs the brightness baseline.
+#[test]
+fn flicker_halved_and_cut_is_clean() {
+    if !have_ffmpeg() { eprintln!("skip: no ffmpeg"); return; }
+    for kind in ["static", "pan"] {
+        let c = clip(kind);
+        let base = run(&opts(&c, &format!("{kind}-base"), Mode::Brightness, false)).unwrap();
+        let new = run(&opts(&c, &format!("{kind}-new"), Mode::Shape, true)).unwrap();
+        assert!(new.mean_flicker <= 0.5 * base.mean_flicker + 1e-9,
+            "{kind}: {} vs baseline {}", new.mean_flicker, base.mean_flicker);
+    }
+    let c = clip("cut");
+    // shape mode keeps flat areas' glyph across a cut, so compare against shape unstabilised
+    let base = run(&opts(&c, "cut-base", Mode::Shape, false)).unwrap();
+    let new = run(&opts(&c, "cut-new", Mode::Shape, true)).unwrap();
+    assert!(new.max_flicker >= 0.9 * base.max_flicker, "cut: {} vs {}", new.max_flicker, base.max_flicker);
+}
