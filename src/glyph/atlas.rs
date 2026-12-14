@@ -146,3 +146,22 @@ impl GlyphAtlas {
         self.chars.iter().position(|&x| x == c).map(|i| i as u16)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn atlas_shape() {
+        let a = GlyphAtlas::new("").unwrap();
+        assert_eq!(a.len(), 95);
+        assert_eq!(a.bitmap(0).len(), W * H);
+        assert!(a.bitmap(0).iter().all(|&v| v == 0), "space is empty");
+        let at = a.index_of('@').unwrap();
+        assert!(a.bitmap(at).iter().any(|&v| v > 200));
+        assert_eq!(a.ramp()[0], 0);
+        assert_eq!(a.bitmap_half(at).len(), (SUB_CELL_W * SUB_CELL_H) as usize);
+        assert!(a.bitmap_half(at).iter().any(|&v| v > 150));
+        assert!(a.cov(0).iter().all(|&v| v == 0.0));
+        assert!(a.feats().iter().flatten().all(|v| (0.0..=1.0).contains(v)));
+    }
+}
