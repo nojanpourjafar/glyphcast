@@ -50,6 +50,7 @@ function settings() {
     cols: Math.min(MAX_COLS, Math.max(8, Number(el.cols?.value) || 120)),
     colors: $("colors-fg").checked ? 0 : 1,
     detail: $("detail-fixed").checked ? 0 : 1,
+    style: $("style-shape")?.checked ? 0 : 1,
     view: radio("view")?.slice(5) || "ascii",
   };
 }
@@ -59,7 +60,7 @@ function rebuild() {
   const s = settings();
   engine?.free();
   try {
-    engine = new Engine(s.cols, s.colors, s.detail, video.videoWidth, video.videoHeight);
+    engine = new Engine(s.cols, s.colors, s.detail, s.style, video.videoWidth, video.videoHeight);
   } catch (e) {
     return showError(`could not start the engine: ${e.message || e}`);
   }
@@ -417,7 +418,7 @@ function wire() {
 
   let t;
   el.cols?.addEventListener("input", () => { clearTimeout(t); t = setTimeout(rebuild, 40); });
-  for (const n of ["colors", "detail"])
+  for (const n of ["colors", "detail", "style"])
     for (const r of document.querySelectorAll(`input[name="${n}"]`)) r.addEventListener("change", rebuild);
   for (const r of document.querySelectorAll('input[name="view"]')) r.addEventListener("change", () => draw(true));
   el.stab.addEventListener("change", () => draw(true));
@@ -436,6 +437,7 @@ async function main() {
     el.cols.value = String(matchMedia("(max-width: 700px)").matches ? 80 : 120);
     if (el.oCols) el.oCols.textContent = `${el.cols.value} characters wide`;
   }
+  if ($("style-ramp")?.checked) $("colors-fg").checked = true; // ramp reads best as text on black
   enable(false);
   el.box.hidden = true;
   el.download.hidden = true;
