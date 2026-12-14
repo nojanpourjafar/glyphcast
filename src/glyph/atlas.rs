@@ -3,8 +3,12 @@ use super::{Feat, FEAT_DIM};
 use crate::types::*;
 
 const FONT: &[u8] = include_bytes!("../../assets/DejaVuSansMono.ttf");
-/// Font px size giving a 12 px advance for DejaVu Sans Mono (0.602 em).
-const FONT_PX: f32 = 20.0;
+/// Font px size: advance 0.602 em = 7.5 px in an 8 px cell; the cell is shorter than the natural line height,
+/// so the baseline sits 3/4 down and ascenders/descenders are clipped.
+const FONT_PX: f32 = 12.5;
+/// Analysis-cell pixels per atlas coverage entry.
+pub const COV_N: usize = (AN_CELL_W * AN_CELL_H) as usize;
+const BOLD: f32 = 0.6;
 const W: usize = OUT_CELL_W as usize;
 const H: usize = OUT_CELL_H as usize;
 
@@ -37,7 +41,7 @@ pub struct GlyphAtlas {
     /// Light glyphs used for low-structure cells (subset of the charset of " .:-=+").
     quiet: Vec<u16>,
     /// Coverage 0..1 at the analysis cell size (AN_CELL_W x AN_CELL_H), 3x3 box of bitmap.
-    covs: Vec<[f32; 32]>,
+    covs: Vec<[f32; COV_N]>,
 }
 
 impl GlyphAtlas {
@@ -45,8 +49,7 @@ impl GlyphAtlas {
     pub fn new(charset: &str) -> Result<Self> {
         let font = fontdue::Font::from_bytes(FONT, fontdue::FontSettings::default())
             .map_err(|e| format!("font: {e}"))?;
-        let lm = font.horizontal_line_metrics(FONT_PX).ok_or("font has no line metrics")?;
-        let baseline = ((H as f32 - (lm.ascent - lm.descent)) / 2.0 + lm.ascent).round() as i32;
+        let baseline = (H as f32 * 0.75).round() as i32;
         let chars: Vec<char> = if charset.is_empty() {
             (0x20u8..=0x7E).map(char::from).collect()
         } else {
@@ -56,21 +59,26 @@ impl GlyphAtlas {
             return Err("charset too large".into());
         }
         let mut bitmaps = Vec::with_capacity(chars.len());
+        let mut raw = Vec::with_capacity(chars.len()); // un-thickened coverage: matching and colour estimates stay font-true
         for &c in &chars {
             let (m, cov) = font.rasterize(c, FONT_PX);
             let mut bm = vec![0u8; W * H];
+            let mut rm = vec![0u8; W * H];
             let top = baseline - m.ymin - m.height as i32;
             for y in 0..m.height {
                 for x in 0..m.width {
                     let (px, py) = (m.xmin + x as i32, top + y as i32);
                     if (0..W as i32).contains(&px) && (0..H as i32).contains(&py) {
-                        bm[py as usize * W + px as usize] = cov[y * m.width + x];
+                        rm[py as usize * W + px as usize] = cov[y * m.width + x];
+                        // gamma < 1 thickens the antialiased strokes: small glyphs stay solid on screen
+                        bm[py as usize * W + px as usize] = (255.0 * (cov[y * m.width + x] as f32 / 255.0).powf(BOLD)).round() as u8;
                     }
                 }
             }
             bitmaps.push(bm);
+            raw.push(rm);
         }
-        let mut feats: Vec<Feat> = bitmaps.iter().map(|b| sample(b)).collect();
+        let mut feats: Vec<Feat> = raw.iter().map(|b| sample(b)).collect();
         // Normalise so the densest sample of any glyph is 1 (uses the full 0..1 range).
         let mx = feats.iter().flatten().cloned().fold(0f32, f32::max).max(1e-6);
         feats.iter_mut().flatten().for_each(|v| *v /= mx);
@@ -89,13 +97,14 @@ impl GlyphAtlas {
                     .collect()
             })
             .collect();
-        let covs = bitmaps
+        let (bx, by) = (W / AN_CELL_W as usize, H / AN_CELL_H as usize);
+        let covs = raw
             .iter()
             .map(|b| {
                 std::array::from_fn(|i| {
-                    let (x, y) = ((i % 4) * 3, (i / 4) * 3);
-                    let s: u32 = (0..9).map(|k| b[(y + k / 3) * W + x + k % 3] as u32).sum();
-                    s as f32 / (9.0 * 255.0)
+                    let (x, y) = ((i % AN_CELL_W as usize) * bx, (i / AN_CELL_W as usize) * by);
+                    let s: u32 = (0..bx * by).map(|k| b[(y + k / bx) * W + x + k % bx] as u32).sum();
+                    s as f32 / (bx * by) as f32 / 255.0
                 })
             })
             .collect();
@@ -120,7 +129,7 @@ impl GlyphAtlas {
         &self.halves[idx as usize]
     }
     /// Per-pixel ink coverage 0..1 at the analysis cell size (4x8), row-major.
-    pub fn cov(&self, idx: u16) -> &[f32; 32] {
+    pub fn cov(&self, idx: u16) -> &[f32; COV_N] {
         &self.covs[idx as usize]
     }
     pub fn feat(&self, idx: u16) -> &Feat {

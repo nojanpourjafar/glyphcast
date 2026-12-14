@@ -9,10 +9,10 @@ pub struct CellFeat {
     pub rgb: [f32; 3],
 }
 
-// Row bounds of the 3 sample rows inside an 8 px cell.
-const ROWS: [usize; 4] = [0, 3, 5, 8];
 const CW: usize = AN_CELL_W as usize;
 const CH: usize = AN_CELL_H as usize;
+// Row bounds of the 3 sample rows inside the cell.
+const ROWS: [usize; 4] = [0, CH / 3, CH * 2 / 3, CH];
 
 /// Contrast stretch: scale so the brightest sample reaches 1 (gain capped at 1.5: more distorts thin glyph shapes).
 pub fn stretch(raw: &Feat) -> Feat {
@@ -53,7 +53,7 @@ pub fn cell(frame: &Frame, cx: usize, cy: usize) -> CellFeat {
 /// Colours of the 4x8 block at (cx, cy) given glyph ink coverage `cov`: fg = mean under the ink
 /// (coverage-weighted), bg = mean of the rest. Falls back to fg = bg = block mean when either side
 /// has under half a pixel of weight (ink ~0 or ~1).
-pub fn fgbg(frame: &Frame, cx: usize, cy: usize, cov: &[f32; 32]) -> ([f32; 3], [f32; 3]) {
+pub fn fgbg(frame: &Frame, cx: usize, cy: usize, cov: &[f32; super::atlas::COV_N]) -> ([f32; 3], [f32; 3]) {
     let stride = frame.w as usize * 3;
     let (mut fs, mut bs, mut m) = ([0f32; 3], [0f32; 3], [0f32; 3]);
     let (mut fw, mut bw) = (0f32, 0f32);

@@ -2,12 +2,12 @@
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// Output cell size in pixels (font is rasterised at this size). 1:2 aspect, both even.
-pub const OUT_CELL_W: u32 = 12;
-pub const OUT_CELL_H: u32 = 24;
-/// Analysis cell size in pixels: the reader scales the source to cols*4 x rows*8.
+/// Output cell size in pixels (font is rasterised at this size). about 2:3 aspect (tight line spacing), both even.
+pub const OUT_CELL_W: u32 = 8;
+pub const OUT_CELL_H: u32 = 12;
+/// Analysis cell size in pixels: the reader scales the source to cols*AN_CELL_W x rows*AN_CELL_H.
 pub const AN_CELL_W: u32 = 4;
-pub const AN_CELL_H: u32 = 8;
+pub const AN_CELL_H: u32 = 6;
 
 /// Sub-glyph size when a cell is split 2x2 (half of OUT_CELL). Atlas provides bitmap_half().
 pub const SUB_CELL_W: u32 = OUT_CELL_W / 2;
