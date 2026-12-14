@@ -1,7 +1,7 @@
 //! End-to-end tests on lavfi-generated clips (never committed). Skipped if ffmpeg is missing.
 use glyphcast::glyph::{Mode, StabiliserCfg, Style};
 use glyphcast::pipeline::{run, Options};
-use glyphcast::types::{ColorMode, Detail};
+use glyphcast::types::{ColorMode, Detail, GridSpec};
 use glyphcast::video::{ffmpeg_path, probe, stream_durations, Encoder};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -70,13 +70,14 @@ fn opts(input: &Path, tag: &str, mode: Mode, stabilize: bool) -> Options {
     Options {
         input: input.into(),
         output: dir().join(format!("{tag}.mp4")),
-        cols: 80,
+        cols: Some(80),
         mode,
         stabilize,
         stab: StabiliserCfg::default(),
         encoder: Encoder::X264,
         colors: ColorMode::Fg,
         detail: Detail::Fixed,
+        glow: 0.0, // the metrics below compare glyph/colour decisions, not bloom
         style: Style::Shape, // edge/flicker checks are about shape fidelity; ramp has its own smoke test
         quality_stats: false,
     }
@@ -111,9 +112,11 @@ fn e2e_brightness_av_and_frame_count() {
     let input = clip("static");
     let o = opts(&input, "e2e", Mode::Brightness, false);
     let s = run(&o).unwrap();
-    // rows = round(80*12*360/(640*24)) = 23 (22.5 rounds up)
+    // the grid's output is the source size here (80 cols x 8 px = 640 wide), derived from the constants
+    let src = probe(&input).unwrap();
+    let (w, h) = GridSpec::for_video(&src, 80).output_size();
     let info = probe(&o.output).unwrap();
-    assert_eq!((info.width, info.height), (960, 23 * 24));
+    assert_eq!((info.width, info.height), (w.max(src.width), h.max(src.height)));
     assert!(info.has_audio);
     assert_eq!(frames_in(&o.output), frames_in(&input));
     assert_eq!(s.frames, frames_in(&input));
@@ -189,7 +192,7 @@ fn adaptive_edges_and_flicker() {
 fn portrait_output_is_capped() {
     if !have_ffmpeg() { eprintln!("skip: no ffmpeg"); return; }
     let mut o = opts(&clip("portrait"), "portrait-out", Mode::Brightness, false);
-    o.cols = 160;
+    o.cols = Some(160);
     run(&o).unwrap();
     let i = probe(&o.output).unwrap();
     assert!(i.width.max(i.height) <= 1920 && i.width.is_multiple_of(2) && i.height.is_multiple_of(2), "{}x{}", i.width, i.height);
@@ -202,4 +205,26 @@ fn ramp_style_renders() {
     o.style = Style::Ramp;
     let s = run(&o).unwrap();
     assert!(s.frames > 0 && s.mean_flicker < 0.5, "ramp: {} frames, flicker {}", s.frames, s.mean_flicker);
+}
+
+/// A grid smaller than the source is scaled up so the video keeps the source size.
+#[test]
+fn small_grid_is_scaled_to_source_size() {
+    if !have_ffmpeg() { eprintln!("skip: no ffmpeg"); return; }
+    let mut o = opts(&clip("static"), "upscale", Mode::Brightness, false);
+    o.cols = Some(40);
+    run(&o).unwrap();
+    let i = probe(&o.output).unwrap();
+    assert_eq!((i.width, i.height), (640, 360));
+}
+
+/// No --cols: auto picks columns from the source width (640 px -> 80 cols, the lower clamp).
+#[test]
+fn auto_cols_keeps_source_size() {
+    if !have_ffmpeg() { eprintln!("skip: no ffmpeg"); return; }
+    let mut o = opts(&clip("static"), "auto", Mode::Brightness, false);
+    o.cols = None;
+    run(&o).unwrap();
+    let i = probe(&o.output).unwrap();
+    assert_eq!((i.width, i.height), (640, 360));
 }

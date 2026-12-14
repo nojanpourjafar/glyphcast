@@ -213,6 +213,7 @@ impl FrameWriter {
         output: &Path,
         audio_from: &Path,
         size: (u32, u32),
+        scale_to: Option<(u32, u32)>,
         fps: Rational,
         enc: Encoder,
     ) -> Result<Self> {
@@ -234,6 +235,9 @@ impl FrameWriter {
             }
         };
         // no -shortest: older ffmpeg drops the last video frame(s) with it when the audio ends a hair early
+        if let Some((w, h)) = scale_to {
+            c.arg("-vf").arg(format!("scale={w}:{h}:flags=lanczos"));
+        }
         c.args(["-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart"])
             .arg(output)
             .stdin(Stdio::piped())

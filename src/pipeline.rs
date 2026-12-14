@@ -1,5 +1,5 @@
 //! Pipeline: reader thread -> engine (rayon) -> render -> writer thread.
-use crate::glyph::{EngineOpts, GlyphEngine, Mode, StabiliserCfg, Style};
+use crate::glyph::{bloom, EngineOpts, GlyphEngine, Mode, StabiliserCfg, Style};
 use crate::metrics::{colour_error, edge_correlation, glyph_contrast, FlickerMeter, Stats};
 use crate::render::render;
 use crate::types::*;
@@ -16,7 +16,8 @@ pub struct Options {
     pub input: PathBuf,
     pub output: PathBuf,
     /// Default 160.
-    pub cols: u32,
+    /// None = auto: one 8 px cell per 8 source pixels, 80..=240 columns.
+    pub cols: Option<u32>,
     pub mode: Mode,
     pub stabilize: bool,
     pub stab: StabiliserCfg,
@@ -24,6 +25,8 @@ pub struct Options {
     pub colors: ColorMode,
     pub detail: Detail,
     pub style: Style,
+    /// Bloom strength after rendering, 0 = off (default EngineOpts::default_s2().glow).
+    pub glow: f32,
     /// Compute colour_err / edge_corr on every 10th frame (--stats only; costs render-side time).
     pub quality_stats: bool,
 }
@@ -32,13 +35,14 @@ pub struct Options {
 /// them only with --stats. av_delta_s comes from video::stream_durations(output).
 pub fn run(opts: &Options) -> Result<Stats> {
     let t0 = Instant::now();
-    if opts.cols == 0 {
+    if opts.cols == Some(0) {
         return Err("--cols must be at least 1".into());
     }
     same_file_check(&opts.input, &opts.output)?;
     let info = probe(&opts.input)?;
     // Cap the output's long side at 1920 (portrait input would otherwise be 3408 tall): fewer columns.
-    let mut cols = opts.cols;
+    let (tw, th) = target_size(&info);
+    let mut cols = opts.cols.unwrap_or_else(|| ((tw as f64 / OUT_CELL_W as f64).round() as u32).clamp(80, 240));
     let mut spec = GridSpec::for_video(&info, cols);
     while cols > 1 && spec.output_size().0.max(spec.output_size().1) > MAX_SIDE {
         cols -= 1;
@@ -53,7 +57,9 @@ pub fn run(opts: &Options) -> Result<Stats> {
         EngineOpts { colors: opts.colors, detail: opts.detail, style: opts.style, ..EngineOpts::default_s2() },
     )?;
     let mut reader = FrameReader::open(&opts.input, &info, an)?;
-    let mut writer = FrameWriter::create(&opts.output, &opts.input, out_size, info.fps, opts.encoder)?;
+    // A frame smaller than the source is scaled up (lanczos) in the encoder so the video keeps its size.
+    let scale = (out_size.0 < tw || out_size.1 < th).then_some((tw, th));
+    let mut writer = FrameWriter::create(&opts.output, &opts.input, out_size, scale, info.fps, opts.encoder)?;
 
     // Buffers circulate: free_* channels return them so the hot path never allocates frames.
     let (in_tx, in_rx) = sync_channel::<Result<Frame>>(DEPTH);
@@ -99,6 +105,9 @@ pub fn run(opts: &Options) -> Result<Stats> {
                 // writer died: its error is reported below, stop feeding it.
                 let Ok(mut o) = out_free_rx.recv() else { break };
                 render(&grid, engine.atlas(), &mut o)?;
+                if opts.glow > 0.0 {
+                    bloom(&mut o, opts.glow);
+                }
                 if opts.quality_stats && frames.is_multiple_of(10) {
                     q_col += colour_error(&o, &f, &spec);
                     q_edge += edge_correlation(&o, &f);
@@ -159,4 +168,11 @@ fn same_file_check(input: &std::path::Path, output: &std::path::Path) -> Result<
         return Err(format!("output {} is the same file as the input", output.display()).into());
     }
     Ok(())
+}
+
+/// Source size with the long side capped at MAX_SIDE, aspect kept, both dimensions even.
+fn target_size(info: &VideoInfo) -> (u32, u32) {
+    let k = (MAX_SIDE as f64 / info.width.max(info.height) as f64).min(1.0);
+    let even = |v: u32| (((v as f64 * k).round() as u32) & !1).max(2);
+    (even(info.width), even(info.height))
 }
