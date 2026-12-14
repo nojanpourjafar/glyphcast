@@ -3,14 +3,14 @@ use crate::par::*;
 use crate::types::*;
 
 /// Darkest to brightest.
-pub const RAMP: &str = " .:-=+*#%@";
+pub const RAMP: &str = " .:-=+o0#";
 pub const EDGE_CHARS: [char; 5] = ['-', '\\', '|', '/', '_'];
 
 /// Edge strength (in units of the frame's contrast range) to switch an edge glyph on / keep it.
-const EDGE_ON: f32 = 0.10;
-const EDGE_OFF: f32 = 0.07;
+pub const EDGE_ON: f32 = 0.14;
+const EDGE_OFF: f32 = 0.10;
 
-const COH_ON: f32 = 0.7;
+pub const COH_ON: f32 = 0.75;
 const COH_OFF: f32 = 0.5;
 /// Tone EMA weight and the extra distance (in ramp steps) a tone must move before the glyph changes.
 const TONE_EMA: f32 = 0.5;
@@ -71,7 +71,7 @@ pub fn edges(l: &[f32], w: usize, h: usize, cw: usize, ch: usize, cols: usize, r
 }
 
 /// Local-contrast change on the cell means (unsharp mask; negative `amount` blends toward the blur over a (2r+1)^2 cell box): detail survives the coarse grid.
-pub fn enhance(means: &[f32], cols: usize, rows: usize, r: usize, amount: f32) -> Vec<f32> {
+pub fn enhance(means: &[f32], cols: usize, rows: usize, r: usize, amount: f32, clip: f32) -> Vec<f32> {
     let blur = |src: &[f32], horiz: bool| -> Vec<f32> {
         (0..cols * rows)
             .map(|i| {
@@ -89,7 +89,58 @@ pub fn enhance(means: &[f32], cols: usize, rows: usize, r: usize, amount: f32) -
             .collect()
     };
     let b = blur(&blur(means, true), false);
-    means.iter().zip(&b).map(|(m, b)| m + amount * (m - b)).collect()
+    means.iter().zip(&b).map(|(m, b)| m + amount * (m - b).clamp(-clip, clip)).collect()
+}
+
+/// Edge-preserving smoothing of the cell means (3x3 bilateral): flat regions go quiet, outlines stay sharp.
+pub fn bilateral(means: &[f32], cols: usize, rows: usize) -> Vec<f32> {
+    const SIGMA_R: f32 = 0.08;
+    (0..cols * rows)
+        .map(|i| {
+            let (x, y) = ((i % cols) as i32, (i / cols) as i32);
+            let c = means[i];
+            let (mut s, mut w) = (0.0, 0.0);
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (xx, yy) = (x + dx, y + dy);
+                    if xx < 0 || yy < 0 || xx as usize >= cols || yy as usize >= rows {
+                        continue;
+                    }
+                    let v = means[yy as usize * cols + xx as usize];
+                    let k = (if dx == 0 && dy == 0 { 1.0 } else { 0.6 }) * (-((v - c) * (v - c)) / (2.0 * SIGMA_R * SIGMA_R)).exp();
+                    s += k * v;
+                    w += k;
+                }
+            }
+            s / w
+        })
+        .collect()
+}
+
+/// Drop edge cells with fewer than two similarly oriented edge neighbours (only long lines survive): outlines stay continuous, specks vanish.
+pub fn prune_isolated(edges: &mut [Edge], cols: usize, rows: usize, on: f32, coh: f32) {
+    use std::f32::consts::PI;
+    let strong: Vec<bool> = edges.iter().map(|e| e.s >= on && e.coh >= coh).collect();
+    for i in 0..edges.len() {
+        if !strong[i] {
+            continue;
+        }
+        let (x, y) = ((i % cols) as i32, (i / cols) as i32);
+        let aligned = (-1..=1).map(|dy| {
+            (-1..=1).filter(|&dx| {
+                let (xx, yy) = (x + dx, y + dy);
+                if (dx == 0 && dy == 0) || xx < 0 || yy < 0 || xx as usize >= cols || yy as usize >= rows {
+                    return false;
+                }
+                let j = yy as usize * cols + xx as usize;
+                let d = (edges[i].phi - edges[j].phi).abs();
+                strong[j] && d.min(PI - d) < 0.6
+            }).count()
+        }).sum::<usize>();
+        if aligned < 2 {
+            edges[i].s = 0.0;
+        }
+    }
 }
 
 /// 2nd..98th percentile of the cell means.
@@ -133,11 +184,14 @@ pub enum Pick {
 
 impl RampCell {
     /// `n` = auto-contrast tone 0..1, `e` = edge descriptor with `s` already normalised by the contrast range.
-    pub fn step(&mut self, n: f32, e: &Edge, fresh: bool) -> Pick {
+    /// `black`: the cell is (nearly) black in the source and stays a dead space; every other cell gets at
+    /// least a dim ':' so dark areas keep a faint texture instead of holes.
+    pub fn step(&mut self, n: f32, e: &Edge, black: bool, fresh: bool) -> Pick {
         let top = (RAMP.len() - 1) as f32;
+        let to_f = |n: f32| if black { 0.0 } else { 2.0 + n * (top - 2.0) };
         let strong = e.s >= EDGE_ON && e.coh >= COH_ON;
         if fresh {
-            *self = RampCell { n, idx: (n * top).round() as usize, edge: None, low: e.low > 0.6 };
+            *self = RampCell { n, idx: to_f(n).round() as usize, edge: None, low: e.low > 0.6 };
             self.edge = strong.then(|| bin_of(e.phi, None));
         } else {
             if (n - self.n).abs() > 0.25 {
@@ -145,8 +199,9 @@ impl RampCell {
             } else {
                 self.n += TONE_EMA * (n - self.n);
             }
-            if (self.n * top - self.idx as f32).abs() > 0.5 + TONE_HYST {
-                self.idx = (self.n * top).round() as usize;
+            let f = to_f(self.n);
+            if black != (self.idx == 0) || (f - self.idx as f32).abs() > 0.5 + TONE_HYST {
+                self.idx = f.round() as usize;
             }
             self.edge = match self.edge {
                 Some(b) if e.s >= EDGE_OFF && e.coh >= COH_OFF => Some(bin_of(e.phi, Some(b))),
@@ -167,14 +222,21 @@ impl RampCell {
     }
 }
 
-/// Saturation/brightness boost: keep the hue of `rgb` (0..255), push it away from grey, set brightness from `tone`.
+/// Glyph colour for the clean look: source hue, slightly desaturated and a touch cool, brightness follows `tone`
+/// (not saturation-boosted); bright cells drift toward white.
 pub fn boosted(rgb: [f32; 3], tone: f32) -> [f32; 3] {
-    let mx = rgb.iter().cloned().fold(0.0, f32::max);
-    let w = (mx / 60.0).min(1.0); // dark cells have noisy hue: fade to grey
-    let k = 255.0 * (0.6 + 0.4 * tone.clamp(0.0, 1.0));
-    rgb.map(|v| {
+    let t = tone.clamp(0.0, 1.0);
+    let l = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+    let c = [(l + (rgb[0] - l) * 0.65) * 0.96, l + (rgb[1] - l) * 0.65, (l + (rgb[2] - l) * 0.65) * 1.05];
+    let mx = c.iter().cloned().fold(0.0, f32::max);
+    let w = (mx / 12.0).min(1.0); // only near-black cells have a noisy hue
+    // dim floor 12% of white in the scene colour, highlights top out at 88%: soft, no clipped whites
+    let k = 255.0 * (0.12 + 0.76 * t.powf(0.8));
+    let white = 0.35 * t * t * t;
+    c.map(|v| {
         let h = if mx > 0.0 { v / mx } else { 1.0 };
-        (1.0 - w + w * h.powf(1.4)) * k
+        let h = 1.0 - w + w * h;
+        (h + (1.0 - h) * white) * k
     })
 }
 
@@ -197,13 +259,13 @@ mod tests {
 
     #[test]
     fn vertical_step_edge_is_pipe() {
-        let (w, h) = (8, 16);
+        let (w, h) = (8, 12);
         let l: Vec<f32> = (0..w * h).map(|i| if i % w < 4 { 0.1 } else { 0.9 }).collect();
-        let e = edges(&l, w, h, 4, 8, 2, 2);
+        let e = edges(&l, w, h, 4, 6, 2, 2);
         let mut c = RampCell::default();
         // strength is judged on contrast-normalised s: contrast range here is 0.8
         let en = Edge { s: e[0].s / 0.8, ..e[0] };
-        assert_eq!(c.step(0.5, &en, true), Pick::Edge(2));
+        assert_eq!(c.step(0.5, &en, false, true), Pick::Edge(2));
         assert!(e[2].coh > 0.9);
     }
 }

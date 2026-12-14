@@ -5,6 +5,8 @@ use crate::par::*;
 
 mod atlas;
 mod features;
+mod glow;
+pub use glow::bloom;
 mod matcher;
 mod ramp;
 mod stabiliser;
@@ -58,14 +60,16 @@ pub struct EngineOpts {
     pub split_off: f32,
     /// Only used with `Mode::Shape`. Ramp ignores split (the 2x analysis frame still sharpens edge angles).
     pub style: Style,
+    /// Bloom strength the pipeline/web applies after rendering via `bloom()` (0 = off).
+    pub glow: f32,
 }
 impl EngineOpts {
     pub fn fixed_fg() -> Self {
-        EngineOpts { colors: ColorMode::Fg, detail: Detail::Fixed, split_on: 0.0, split_off: 0.0, style: Style::Shape }
+        EngineOpts { colors: ColorMode::Fg, detail: Detail::Fixed, split_on: 0.0, split_off: 0.0, style: Style::Shape, glow: 0.0 }
     }
     /// CLI defaults: FgBg + Adaptive.
     pub fn default_s2() -> Self {
-        EngineOpts { colors: ColorMode::FgBg, detail: Detail::Adaptive, split_on: 0.07, split_off: 0.045, style: Style::Ramp }
+        EngineOpts { colors: ColorMode::FgBg, detail: Detail::Adaptive, split_on: 0.07, split_off: 0.045, style: Style::Ramp, glow: 0.5 }
     }
 }
 
@@ -335,9 +339,12 @@ impl GlyphEngine {
     }
     fn process_ramp(&mut self, frame: &Frame, _base: &Frame, cells: &[features::CellFeat], moved: &[bool], fresh: bool) -> CellGrid {
         let (cols, rows) = (self.spec.cols as usize, self.spec.rows as usize);
-        let (cw, ch) = if self.opts.detail == Detail::Adaptive { (8, 16) } else { (4, 8) };
+        let k = if self.opts.detail == Detail::Adaptive { 2 } else { 1 };
+        let (cw, ch) = (k * AN_CELL_W as usize, k * AN_CELL_H as usize);
         // auto-contrast range, smoothed over time, reset on cut
-        let enh = ramp::enhance(&cells.iter().map(|c| c.mean).collect::<Vec<_>>(), cols, rows, 1, -0.6);
+        // edge-preserving smoothing, then CLAHE-like local contrast (clipped detail over a wide box) so subjects pop
+        let smooth = ramp::bilateral(&cells.iter().map(|c| c.mean).collect::<Vec<_>>(), cols, rows);
+        let enh = ramp::enhance(&smooth, cols, rows, (cols / 16).clamp(3, 10), 0.9, 0.22);
         let (p_lo, p_hi) = ramp::percentiles(&enh);
         let (lo, hi) = match self.tone {
             Some((l, h)) if self.stabilize && !fresh => (l + 0.2 * (p_lo - l), h + 0.2 * (p_hi - h)),
@@ -353,7 +360,10 @@ impl GlyphEngine {
         let g_sm = match self.gamma { Some(g) if self.stabilize && !fresh => g + 0.2 * (g_new - g), _ => g_new };
         self.gamma = Some(g_sm);
         self.luma = ramp::luma_plane(frame);
-        let edges = ramp::edges(&self.luma, frame.w as usize, frame.h as usize, cw, ch, cols, rows);
+        let mut edges = ramp::edges(&self.luma, frame.w as usize, frame.h as usize, cw, ch, cols, rows);
+        let norm = (cw as f32 / AN_CELL_W as f32) / range; // gradient per pixel halves at 2x resolution: compare at 1x
+        edges.iter_mut().for_each(|e| e.s *= norm);
+        ramp::prune_isolated(&mut edges, cols, rows, ramp::EDGE_ON, ramp::COH_ON);
 
         let atlas = &self.atlas;
         let look = |c: char| atlas.index_of(c).unwrap_or(0);
@@ -367,13 +377,11 @@ impl GlyphEngine {
             .enumerate()
             .map(|(i, sl)| {
                 let c = &cells[i];
-                let n = ((enh[i] - lo) / range).clamp(0.0, 1.0).powf(g_sm);
-                let mut e = edges[i];
-                e.s *= (cw as f32 / 4.0) / range; // gradient per pixel halves at 2x resolution: compare in 4x8 units
-                let pick = sl.ramp.step(n, &e, fresh || !stab);
+                let n = 0.85 * ((enh[i] - lo) / range).clamp(0.0, 1.0).powf(g_sm); // highlights stay below the top of the ramp
+                let pick = sl.ramp.step(n, &edges[i], c.mean < 0.03, fresh || !stab);
                 let (g, tone) = match pick {
                     ramp::Pick::Ramp(k) => (ramp_g[k], sl.ramp.tone()),
-                    ramp::Pick::Edge(k) => (edge_g[k], sl.ramp.tone().max(0.75)),
+                    ramp::Pick::Edge(k) => (edge_g[k], sl.ramp.tone()), // a stroke is never brighter than its surroundings
                 };
                 let new = Col { fg: c.rgb, bg: [0.0; 3] };
                 sl.col.smooth(new, stab && !fresh && !moved[i]);
@@ -406,17 +414,20 @@ mod tests {
     use super::*;
     use crate::metrics::FlickerMeter;
 
-    /// Fill one analysis cell of `f` from a glyph bitmap, box-downsampled 12x24 -> 4x8 (grey).
+    const AW: usize = AN_CELL_W as usize;
+    const AH: usize = AN_CELL_H as usize;
+    /// Fill one analysis cell of `f` from a glyph bitmap, box-downsampled to the analysis cell (grey).
     fn paint(f: &mut Frame, a: &GlyphAtlas, g: u16, cx: usize, cy: usize) {
         let bm = a.bitmap(g);
-        for y in 0..8usize {
-            for x in 0..4usize {
+        let (bx, by) = (OUT_CELL_W as usize / AW, OUT_CELL_H as usize / AH);
+        for y in 0..AH {
+            for x in 0..AW {
                 let mut s = 0u32;
-                for (dy, dx) in (0..3).flat_map(|dy| (0..3).map(move |dx| (dy, dx))) {
-                    s += bm[(y * 3 + dy) * 12 + x * 3 + dx] as u32;
+                for k in 0..bx * by {
+                    s += bm[(y * by + k / bx) * OUT_CELL_W as usize + x * bx + k % bx] as u32;
                 }
-                let v = (s / 9).min(255) as u8;
-                let o = ((cy * 8 + y) * f.w as usize + cx * 4 + x) * 3;
+                let v = (s / (bx * by) as u32).min(255) as u8;
+                let o = ((cy * AH + y) * f.w as usize + cx * AW + x) * 3;
                 f.data[o..o + 3].fill(v);
             }
         }
@@ -433,18 +444,18 @@ mod tests {
     fn edges_and_dark() {
         let mut e = GlyphEngine::new(spec(3, 1), Mode::Shape, false, StabiliserCfg::default()).unwrap();
         let a = GlyphAtlas::new("").unwrap();
-        let mut f = Frame::new(12, 8);
+        let mut f = Frame::new(3 * AN_CELL_W, AN_CELL_H);
         paint(&mut f, &a, a.index_of('/').unwrap(), 0, 0);
         paint(&mut f, &a, a.index_of('\\').unwrap(), 1, 0);
         let g = e.process(&f).unwrap();
         assert_eq!(e.atlas().ch(g.glyph[0]), '/');
         assert_eq!(e.atlas().ch(g.glyph[1]), '\\');
         assert_eq!(e.atlas().ch(g.glyph[2]), ' ', "uniform dark picks space");
-        assert!(e.process(&Frame::new(4, 8)).is_err());
+        assert!(e.process(&Frame::new(AN_CELL_W, AN_CELL_H)).is_err());
     }
 
     fn noisy(seed: &mut u64, amp: f32, base: &[u8]) -> Frame {
-        let mut f = Frame::new(80, 80);
+        let mut f = Frame::new(80, 60);
         for (o, b) in f.data.iter_mut().zip(base) {
             *o = (*b as f32 + lcg(seed) * amp).clamp(0.0, 255.0) as u8;
         }
@@ -452,7 +463,7 @@ mod tests {
     }
     fn base_img() -> Vec<u8> {
         // diagonal gradient with a hard diagonal edge, grey
-        (0..80 * 80 * 3)
+        (0..80 * 60 * 3)
             .map(|i| {
                 let (x, y) = ((i / 3) % 80, (i / 3) / 80);
                 if (x + y) % 40 < 20 { 40 + (x * 2) as u8 } else { 200 - y as u8 }
@@ -482,7 +493,7 @@ mod tests {
         let a = GlyphAtlas::new("").unwrap();
         let (g1, g2) = (a.index_of('/').unwrap(), a.index_of('\\').unwrap());
         let mut e = GlyphEngine::new(spec(1, 1), Mode::Shape, true, StabiliserCfg::default()).unwrap();
-        let mut f = Frame::new(4, 8);
+        let mut f = Frame::new(AN_CELL_W, AN_CELL_H);
         paint(&mut f, &a, g1, 0, 0);
         assert_eq!(e.process(&f).unwrap().glyph[0], g1);
         // small perturbation keeps the glyph
@@ -511,12 +522,12 @@ mod tests {
         let prev = e.process(&noisy(&mut seed, 10.0, &base)).unwrap();
         let mut s2 = 99u64; // unrelated content: random 2x3 levels per cell, mean luma shifted
         let mut inv = vec![0u8; base.len()];
-        for c in 0..200usize {
+        for c in 0..200usize { // 20 x 10 cells
             let lv: Vec<u8> = (0..6).map(|_| ((lcg(&mut s2) + 0.5) * 255.0) as u8).collect();
-            for y in 0..8usize {
-                for x in 0..4usize {
-                    let sm = [0, 0, 0, 1, 1, 2, 2, 2][y] * 2 + x / 2;
-                    let o = (((c / 20) * 8 + y) * 80 + (c % 20) * 4 + x) * 3;
+            for y in 0..AH {
+                for x in 0..AW {
+                    let sm = (y * 3 / AH) * 2 + x / (AW / 2);
+                    let o = (((c / 20) * AH + y) * 80 + (c % 20) * AW + x) * 3;
                     inv[o..o + 3].fill(lv[sm]);
                 }
             }
@@ -531,10 +542,10 @@ mod tests {
     fn same_luma_different_structure_cuts() {
         let mut e = GlyphEngine::new(spec(20, 10), Mode::Shape, true, StabiliserCfg::default()).unwrap();
         let mk = |vert: bool| {
-            let mut f = Frame::new(80, 80);
+            let mut f = Frame::new(80, 60);
             for (i, p) in f.data.chunks_mut(3).enumerate() {
                 let (x, y) = (i % 80, i / 80);
-                p.fill(if (if vert { x % 4 } else { y % 8 / 2 }) < 2 { 200 } else { 50 });
+                p.fill(if (if vert { x % AW } else { y % AH * AW / AH }) < AW / 2 { 200 } else { 50 });
             }
             f
         };
@@ -584,7 +595,7 @@ mod tests {
     /// Render the cell colours the way the renderer would, as a flat-colour check: mean of
     /// fg*ink + bg*(1-ink) over the cell.
     fn cell_mean(e: &GlyphEngine, g: &CellGrid, i: usize) -> [f32; 3] {
-        let cov: f32 = e.atlas().cov(g.glyph[i]).iter().sum::<f32>() / 32.0;
+        let cov: f32 = e.atlas().cov(g.glyph[i]).iter().sum::<f32>() / e.atlas().cov(g.glyph[i]).len() as f32;
         std::array::from_fn(|c| g.fg[i][c] as f32 * cov + g.bg[i][c] as f32 * (1.0 - cov))
     }
 
@@ -592,7 +603,7 @@ mod tests {
     fn fgbg_beats_fg_only_on_two_tone() {
         let sp = spec(4, 2);
         let mut seed = 1u64;
-        let f = twotone(16, 16, 0.0, &mut seed);
+        let f = twotone(16, 12, 0.0, &mut seed);
         let err = |colors| {
             let mut e = GlyphEngine::with_opts(sp, Mode::Shape, false, StabiliserCfg::default(), s2(colors, Detail::Fixed)).unwrap();
             let g = e.process(&f).unwrap();
@@ -613,10 +624,10 @@ mod tests {
         let mut seed = 2u64;
         let mk = |seed: &mut u64, amp: f32| {
             // cell 0: black/white quadrants (detail); cell 1: flat grey
-            let mut f = Frame::new(16, 16);
+            let mut f = Frame::new(16, 2 * AN_CELL_H);
             for (i, p) in f.data.chunks_mut(3).enumerate() {
                 let (x, y) = (i % 16, i / 16);
-                let v = if x >= 8 { 128.0 } else if (x < 4) == (y < 8) { 240.0 } else { 15.0 };
+                let v = if x >= 8 { 128.0 } else if (x < 4) == (y < AH) { 240.0 } else { 15.0 };
                 p.fill((v + lcg(seed) * amp).clamp(0.0, 255.0) as u8);
             }
             f
@@ -639,14 +650,14 @@ mod tests {
         let c = crate::metrics::glyph_contrast(&g, e.atlas());
         assert!(c >= 0.35, "contrast {c}");
         // and a mean-preserving fg-only look is not required: dark flat cells stay dark
-        let dark = e.process(&Frame::new(80, 80)).unwrap();
+        let dark = e.process(&Frame::new(80, 60)).unwrap();
         assert!(dark.bg.iter().all(|b| *b == [0, 0, 0]));
     }
 
     #[test]
     fn flat_bright_cell_uses_quiet_glyph() {
         let mut e = GlyphEngine::new(spec(1, 1), Mode::Shape, true, StabiliserCfg::default()).unwrap();
-        let mut f = Frame::new(4, 8);
+        let mut f = Frame::new(AN_CELL_W, AN_CELL_H);
         f.data.fill(230);
         let g = e.process(&f).unwrap().glyph[0];
         assert!(e.atlas().is_quiet(g), "got {:?}", e.atlas().ch(g));
@@ -660,9 +671,9 @@ mod tests {
     #[test]
     fn ramp_follows_brightness_and_uses_whole_ramp() {
         let mut e = ramp_engine(10, 1, false);
-        let mut f = Frame::new(40, 8);
+        let mut f = Frame::new(40, AN_CELL_H);
         for (i, p) in f.data.chunks_mut(3).enumerate() {
-            p.fill(10 + ((i % 40) / 4 * 26) as u8);
+            p.fill(10 + ((i % 40) / AW * 26) as u8);
         }
         let g = e.process(&f).unwrap();
         let ink: Vec<f32> = g.glyph.iter().map(|&x| e.atlas().ink(x)).collect();
@@ -688,7 +699,7 @@ mod tests {
     #[test]
     fn ramp_marks_a_vertical_outline() {
         let mut e = ramp_engine(4, 2, true);
-        let mut f = Frame::new(16, 16);
+        let mut f = Frame::new(16, 2 * AN_CELL_H);
         for (i, p) in f.data.chunks_mut(3).enumerate() {
             p.fill(if i % 16 < 8 { 30 } else { 220 });
         }
