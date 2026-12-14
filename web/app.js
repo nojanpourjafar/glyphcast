@@ -437,7 +437,6 @@ async function main() {
     el.cols.value = String(matchMedia("(max-width: 700px)").matches ? 80 : 120);
     if (el.oCols) el.oCols.textContent = `${el.cols.value} characters wide`;
   }
-  if ($("style-ramp")?.checked) $("colors-fg").checked = true; // ramp reads best as text on black
   enable(false);
   el.box.hidden = true;
   el.download.hidden = true;

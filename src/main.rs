@@ -76,7 +76,7 @@ fn parse() -> Result<(Options, bool), String> {
         return Err("--cols must be at least 1".into());
     }
     // ramp looks best as text on black; shape keeps the two-colour default
-    o.colors = colors.unwrap_or(if o.style == Style::Ramp { ColorMode::Fg } else { ColorMode::FgBg });
+    o.colors = colors.unwrap_or(ColorMode::FgBg);
     o.quality_stats = stats;
     o.input = input.ok_or("missing input file")?.into();
     o.output = output.ok_or("missing -o OUT")?.into();

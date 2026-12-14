@@ -79,6 +79,10 @@ const CUT_MOVED_SHARE: f32 = 0.4;
 /// LEGIBLE_FLOOR first. shortcut: polarity follows the source (bright side stays bright), upgrade if it flickers.
 const LEGIBLE_CONTRAST: f32 = 0.46;
 const LEGIBLE_FLOOR: f32 = 0.62;
+/// Ramp + fgbg ("true colour"): background and glyph brightness relative to the cell colour.
+const TRUE_BG: f32 = 0.72;
+const TRUE_FG: f32 = 1.3;
+const TRUE_LIFT: f32 = 45.0;
 /// Contrast for low-structure cells drawn with quiet glyphs (. : - = +): a texture, not a wall of letters.
 const QUIET_CONTRAST: f32 = 0.18;
 /// Glyphs with mean ink below this (space, '.', '`') are "flat": left as a low-contrast fill.
@@ -329,7 +333,7 @@ impl GlyphEngine {
         }
         Ok(grid)
     }
-    fn process_ramp(&mut self, frame: &Frame, base: &Frame, cells: &[features::CellFeat], moved: &[bool], fresh: bool) -> CellGrid {
+    fn process_ramp(&mut self, frame: &Frame, _base: &Frame, cells: &[features::CellFeat], moved: &[bool], fresh: bool) -> CellGrid {
         let (cols, rows) = (self.spec.cols as usize, self.spec.rows as usize);
         let (cw, ch) = if self.opts.detail == Detail::Adaptive { (8, 16) } else { (4, 8) };
         // auto-contrast range, smoothed over time, reset on cut
@@ -362,7 +366,7 @@ impl GlyphEngine {
             .par_iter_mut()
             .enumerate()
             .map(|(i, sl)| {
-                let (cx, cy, c) = (i % cols, i / cols, &cells[i]);
+                let c = &cells[i];
                 let n = ((enh[i] - lo) / range).clamp(0.0, 1.0).powf(g_sm);
                 let mut e = edges[i];
                 e.s *= (cw as f32 / 4.0) / range; // gradient per pixel halves at 2x resolution: compare in 4x8 units
@@ -371,17 +375,15 @@ impl GlyphEngine {
                     ramp::Pick::Ramp(k) => (ramp_g[k], sl.ramp.tone()),
                     ramp::Pick::Edge(k) => (edge_g[k], sl.ramp.tone().max(0.75)),
                 };
-                let new = if fgbg {
-                    let (fg, bg) = features::fgbg(base, cx, cy, atlas.cov(g));
-                    Col { fg, bg }
-                } else {
-                    Col { fg: c.rgb, bg: [0.0; 3] }
-                };
+                let new = Col { fg: c.rgb, bg: [0.0; 3] };
                 sl.col.smooth(new, stab && !fresh && !moved[i]);
                 if fgbg {
-                    let k = if atlas.ink(g) < FLAT_INK { 0.0 } else if atlas.is_quiet(g) { QUIET_CONTRAST } else { LEGIBLE_CONTRAST };
-                    let (f, b) = sl.col.out(1.0, k);
-                    (g, f, b)
+                    // true colour: a darker copy of the cell colour fills the cell, a lighter copy draws the glyph,
+                    // so the picture reads one to one and the ramp only adds texture
+                    let c = sl.col.fg;
+                    let bg = c.map(|v| (v * TRUE_BG).round() as u8);
+                    let fg = c.map(|v| (v * TRUE_FG + TRUE_LIFT).min(255.0).round() as u8);
+                    (g, fg, bg)
                 } else {
                     (g, ramp::boosted(sl.col.fg, tone).map(|v| v.round().min(255.0) as u8), [0; 3])
                 }
