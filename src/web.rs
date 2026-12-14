@@ -1,7 +1,7 @@
 //! Browser bindings (feature `web`, target wasm32). The page draws each video frame onto a canvas of
 //! `analysis_width() x analysis_height()` pixels, passes its RGBA bytes to `process_rgba`, and paints the
 //! returned RGBA frame (`width() x height()`) on the preview canvas.
-use crate::glyph::{EngineOpts, GlyphEngine, Mode, StabiliserCfg, Style};
+use crate::glyph::{bloom, EngineOpts, GlyphEngine, Mode, StabiliserCfg, Style};
 use crate::render::render;
 use crate::types::*;
 use wasm_bindgen::prelude::*;
@@ -12,6 +12,7 @@ pub struct Engine {
     spec: GridSpec,
     detail: Detail,
     cfg: (ColorMode, Detail, Style),
+    glow: f32,
     out: Frame,
     inp: Frame,
 }
@@ -27,7 +28,7 @@ impl Engine {
     /// `colors`: 0 = fg only, 1 = fg+bg. `detail`: 0 = fixed, 1 = adaptive. `style`: 0 = letter shapes, 1 = ascii ramp. `src_w/src_h`: the video's pixel size
     /// (only the aspect ratio matters).
     #[wasm_bindgen(constructor)]
-    pub fn new(cols: u32, colors: u8, detail: u8, style: u8, src_w: u32, src_h: u32) -> R<Engine> {
+    pub fn new(cols: u32, colors: u8, detail: u8, style: u8, glow: f32, src_w: u32, src_h: u32) -> R<Engine> {
         if cols == 0 || src_w == 0 || src_h == 0 {
             return Err(JsError::new("cols and video size must be non-zero"));
         }
@@ -49,7 +50,7 @@ impl Engine {
         let eng = GlyphEngine::with_opts(spec, Mode::Shape, true, StabiliserCfg::default(), opts).map_err(js)?;
         let (aw, ah) = spec.analysis_size_for(dt);
         let (ow, oh) = spec.output_size();
-        Ok(Engine { eng, spec, detail: dt, cfg: (cm, dt, st), out: Frame::new(ow, oh), inp: Frame::new(aw, ah) })
+        Ok(Engine { eng, spec, detail: dt, cfg: (cm, dt, st), glow: glow.clamp(0.0, 1.0), out: Frame::new(ow, oh), inp: Frame::new(aw, ah) })
     }
     /// Size of the RGBA frame the page must pass in.
     pub fn analysis_width(&self) -> u32 {
@@ -64,6 +65,14 @@ impl Engine {
     }
     pub fn height(&self) -> u32 {
         self.spec.output_size().1
+    }
+    /// Number of cell rows in the output.
+    pub fn rows(&self) -> u32 {
+        self.spec.rows
+    }
+    /// Bloom strength 0..1, applies from the next frame (no rebuild needed).
+    pub fn set_glow(&mut self, glow: f32) {
+        self.glow = glow.clamp(0.0, 1.0);
     }
     /// Forget temporal state (call after a seek, so the stabiliser does not blend unrelated frames).
     pub fn reset(&mut self) -> R<()> {
@@ -81,6 +90,9 @@ impl Engine {
         }
         let grid = self.eng.process(&self.inp).map_err(js)?;
         render(&grid, self.eng.atlas(), &mut self.out).map_err(js)?;
+        if self.glow > 0.0 {
+            bloom(&mut self.out, self.glow);
+        }
         let mut v = Vec::with_capacity(self.out.data.len() / 3 * 4);
         for p in self.out.data.chunks_exact(3) {
             v.extend_from_slice(&[p[0], p[1], p[2], 255]);

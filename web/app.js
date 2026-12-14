@@ -60,7 +60,7 @@ function rebuild() {
   const s = settings();
   engine?.free();
   try {
-    engine = new Engine(s.cols, s.colors, s.detail, s.style, video.videoWidth, video.videoHeight);
+    engine = new Engine(s.cols, s.colors, s.detail, s.style, 0, video.videoWidth, video.videoHeight);
   } catch (e) {
     return showError(`could not start the engine: ${e.message || e}`);
   }
@@ -85,6 +85,7 @@ function draw(fresh = false) {
     const px = gctx.getImageData(0, 0, grab.width, grab.height).data;
     const out = engine.process_rgba(px);
     ctx.putImageData(new ImageData(new Uint8ClampedArray(out.buffer), w, h), 0, 0);
+    bloom(Number($("glow")?.value ?? 0.5));
   }
   ms = performance.now() - t0;
   if (s.view !== "ascii") octx.drawImage(video, 0, 0, w, h);
@@ -99,13 +100,33 @@ function draw(fresh = false) {
   caption(s);
 }
 
+// Bloom on the GPU: a blurred copy of the frame added back, like the command line tool's glow.
+// Browsers without ctx.filter (Safari) skip it silently. The export records this canvas, so it lands in the file too.
+const hasFilter = "filter" in CanvasRenderingContext2D.prototype;
+const GLOW_BLUR_PX = 11; // about one glyph cell of spread, in output pixels
+const small = document.createElement("canvas"); // blur at 1/4 size: 16x fewer pixels to filter
+const sctx = small.getContext("2d");
+function bloom(amount) {
+  if (!hasFilter || amount <= 0) return;
+  const w = Math.ceil(el.preview.width / 4), h = Math.ceil(el.preview.height / 4);
+  if (small.width !== w || small.height !== h) { small.width = w; small.height = h; }
+  sctx.clearRect(0, 0, w, h);
+  sctx.filter = `blur(${GLOW_BLUR_PX / 4}px)`;
+  sctx.drawImage(el.preview, 0, 0, w, h);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = amount;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(small, 0, 0, el.preview.width, el.preview.height);
+  ctx.restore();
+}
+
 function caption(s = settings()) {
   const d = video.duration || 0;
   if (el.capFrame)
     el.capFrame.textContent = `frame ${Math.round(video.currentTime * FPS)} / ${Math.round(d * FPS)} · ${video.currentTime.toFixed(1)} s`;
   if (el.capCells && engine) {
-    const cols = Math.round(engine.width() / 12);
-    el.capCells.textContent = `${cols} x ${Math.round(engine.height() / 24)} cells · ${ms.toFixed(1)} ms`;
+    el.capCells.textContent = `${settings().cols} x ${engine.rows()} cells · ${ms.toFixed(1)} ms`;
   }
   if (!seeking) el.seek.value = d ? Math.round((video.currentTime / d) * Number(el.seek.max)) : 0;
 }
@@ -421,6 +442,7 @@ function wire() {
   for (const n of ["colors", "detail", "style"])
     for (const r of document.querySelectorAll(`input[name="${n}"]`)) r.addEventListener("change", rebuild);
   for (const r of document.querySelectorAll('input[name="view"]')) r.addEventListener("change", () => draw(true));
+  $("glow")?.addEventListener("input", () => draw(true));
   el.stab.addEventListener("change", () => draw(true));
 }
 

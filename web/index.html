@@ -52,8 +52,9 @@
     <dl>
       <div class="row"><dt id="l-cols">cols</dt><dd><input type="range" id="cols" min="40" max="200" value="120" aria-labelledby="l-cols" aria-describedby="cols-out"><output id="cols-out">120 characters wide</output></dd></div>
       <div class="row"><dt id="l-sty">style</dt><dd role="radiogroup" aria-labelledby="l-sty"><label><input type="radio" name="style" id="style-ramp" checked> ascii ramp</label><label><input type="radio" name="style" id="style-shape"> letter shapes</label></dd></div>
-      <div class="row"><dt id="l-col">colours</dt><dd role="radiogroup" aria-labelledby="l-col"><label><input type="radio" name="colors" id="colors-fgbg" checked> text + background</label><label><input type="radio" name="colors" id="colors-fg"> text on black</label></dd></div>
+      <div class="row"><dt id="l-col">colours</dt><dd role="radiogroup" aria-labelledby="l-col"><label><input type="radio" name="colors" id="colors-fgbg"> text + background</label><label><input type="radio" name="colors" id="colors-fg" checked> text on black</label></dd></div>
       <div class="row"><dt id="l-det">detail</dt><dd role="radiogroup" aria-labelledby="l-det"><label><input type="radio" name="detail" id="detail-adaptive" checked> adaptive</label><label><input type="radio" name="detail" id="detail-fixed"> fixed</label></dd></div>
+      <div class="row"><dt id="l-glow">glow</dt><dd><input type="range" id="glow" min="0" max="1" step="0.05" value="0.5" aria-labelledby="l-glow"></dd></div>
       <div class="row"><dt>stabilise</dt><dd><label><input type="checkbox" id="stabilise" checked> keep characters still between frames</label></dd></div>
     </dl>
     <div class="export">
