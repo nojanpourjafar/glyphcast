@@ -182,3 +182,14 @@ fn adaptive_edges_and_flicker() {
         assert!(ad.mean_flicker <= 0.5 * base.mean_flicker + 1e-9, "{kind}: flicker {} vs base {}", ad.mean_flicker, base.mean_flicker);
     }
 }
+
+/// portrait input must not blow the output past 1920 on the long side.
+#[test]
+fn portrait_output_is_capped() {
+    if !have_ffmpeg() { eprintln!("skip: no ffmpeg"); return; }
+    let mut o = opts(&clip("portrait"), "portrait-out", Mode::Brightness, false);
+    o.cols = 160;
+    run(&o).unwrap();
+    let i = probe(&o.output).unwrap();
+    assert!(i.width.max(i.height) <= 1920 && i.width.is_multiple_of(2) && i.height.is_multiple_of(2), "{}x{}", i.width, i.height);
+}
