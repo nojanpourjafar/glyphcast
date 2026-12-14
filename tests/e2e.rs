@@ -138,3 +138,15 @@ fn flicker_halved_and_cut_is_clean() {
     let new = run(&opts(&c, "cut-new", Mode::Shape, true)).unwrap();
     assert!(new.max_flicker >= 0.9 * base.max_flicker, "cut: {} vs {}", new.max_flicker, base.max_flicker);
 }
+
+#[test]
+fn output_equal_to_input_is_refused() {
+    if !have_ffmpeg() { eprintln!("skip: no ffmpeg"); return; }
+    let input = clip("static");
+    let before = std::fs::metadata(&input).unwrap().len();
+    let mut o = opts(&input, "unused", Mode::Brightness, false);
+    o.output = dir().join(".").join("static.mp4");
+    let e = run(&o).unwrap_err().to_string();
+    assert!(e.contains("same file"), "{e}");
+    assert_eq!(std::fs::metadata(&input).unwrap().len(), before);
+}
