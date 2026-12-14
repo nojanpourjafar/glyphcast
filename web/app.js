@@ -141,7 +141,7 @@ async function detectFps() {
 async function load(file) {
   showError("");
   if (!file) return;
-  if (file.type && !file.type.startsWith("video/")) return showError("that doesn't look like a video file. try an mp4 or webm.");
+  if (file.type && !file.type.startsWith("video/")) return unload(), showError("that doesn't look like a video file. try an mp4 or webm.");
   loaded = false;
   stopPlayback();
   const url = URL.createObjectURL(file);
@@ -154,6 +154,7 @@ async function load(file) {
       video.onerror = () => no(new Error("decode"));
     });
   } catch {
+    unload();
     return showError("that file didn't decode. try an mp4 or webm.");
   }
   video.onerror = () => showError("the video stopped decoding partway through.");
@@ -167,6 +168,18 @@ async function load(file) {
   await detectFps();
   await seekTo(Math.min(1, video.duration / 2));
   rebuild();
+}
+
+/** Back to the empty state (a failed load must not leave the old clip on screen). */
+function unload() {
+  loaded = false;
+  engine?.free();
+  engine = null;
+  el.work.hidden = true;
+  if (el.demo) el.demo.hidden = false;
+  el.status.textContent = "no video yet";
+  el.download.hidden = true;
+  enable(false);
 }
 
 let seeking = false;
@@ -264,7 +277,8 @@ function warmEncoder(w, h, mimeType) {
   return warmed.get(key);
 }
 
-let cancelExport = null;
+let cancelled = false; // set by the cancel button; every await in startExport checks it
+let endWait = null; // resolves the wait for the end of playback, so cancel can't leave it hanging
 async function startExport() {
   if (!loaded || exporting) return;
   if (!window.MediaRecorder) return showError("this browser can't record video (no MediaRecorder). try a recent Chrome, Firefox or Safari.");
@@ -274,75 +288,101 @@ async function startExport() {
   stopPlayback();
   exporting = true;
   enable(false);
-  if (el.cancel) el.cancel.disabled = false;
-  if (el.box) el.box.hidden = false;
+  cancelled = false;
+  endWait = null;
+  el.cancel.disabled = false;
+  el.cancel.onclick = () => { cancelled = true; video.pause(); endWait?.(); };
+  el.prog.value = 0;
+  el.expStatus.textContent = "getting ready";
+  el.box.hidden = false;
+  const finish = () => {
+    video.muted = true;
+    video.onended = null;
+    exporting = false;
+    enable(true);
+    el.box.hidden = true;
+  };
   // Warm up before recording: decoder, wasm and first-frame paths are slow once, which would
   // otherwise show up as a gap between the audio (already rolling) and the first video frames.
   await detectFps();
   await seekTo(0);
   draw(true);
-  draw(true);
+  const probe0 = performance.now();
+  for (let i = 0; i < 6; i++) draw(i === 0);
+  const frameMs = (performance.now() - probe0) / 6;
   const mime = MIMES.find(([m]) => MediaRecorder.isTypeSupported(m)) ?? ["", "webm"];
   await warmEncoder(comp.width, comp.height, mime[0]);
   await seekTo(0);
-  const stream = comp.captureStream(FPS);
+  if (cancelled) { finish(); draw(true); return; }
+  const slow = frameMs * 1.25 > 1000 / FPS;
+  // 0 = no timer: one recorded frame per drawn frame, so timer and paints can't drift apart and skip
+  const stream = comp.captureStream(0);
+  const vtrack = stream.getVideoTracks()[0];
+  const grab = () => (vtrack.requestFrame ? vtrack.requestFrame() : null);
   video.muted = false;
   video.volume = 1;
   const tracks = audioTracks();
   tracks.forEach((t) => stream.addTrack(t));
   if (!tracks.length) setNote("this browser wouldn't hand over the clip's sound, so the export is silent.");
-  else if (mime[1] === "webm" && !mime[0]) setNote("");
+  else if (slow) setNote(`this clip at this size takes about ${frameMs.toFixed(0)} ms a frame here, more than the ${(1000 / FPS).toFixed(0)} ms the video allows, so the export will skip frames. fewer columns, or the fixed detail setting, keeps every frame.`);
 
   let rec;
   try {
     rec = new MediaRecorder(stream, { ...(mime[0] && { mimeType: mime[0] }), videoBitsPerSecond: 8_000_000 });
   } catch (e) {
-    exporting = false; enable(true); if (el.box) el.box.hidden = true; video.muted = true;
+    finish();
     return showError(`couldn't start recording: ${e.message || e}`);
   }
   const chunks = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  let cancelled = false;
   const finished = new Promise((ok) => (rec.onstop = ok));
-  cancelExport = () => { cancelled = true; video.pause(); rec.state !== "inactive" && rec.stop(); };
-  if (el.cancel) el.cancel.onclick = () => cancelExport?.();
 
   const total = Math.max(1, video.duration);
+  let drawn = 0;
   const update = () => {
+    drawn++;
+    grab();
     const p = Math.min(100, Math.round((video.currentTime / total) * 100));
-    if (el.prog) { el.prog.max = 100; el.prog.value = p; }
-    if (el.expStatus) el.expStatus.textContent = `rendering ${p}% · keep this tab in front`;
+    el.prog.max = 100;
+    el.prog.value = p;
+    el.expStatus.textContent = `rendering ${p}% · keep this tab in front`;
   };
   // No frame is drawn before play(): audio and video tracks both start at the first played sample.
   rec.start(1000);
+  const t0 = performance.now();
   try { await video.play(); } catch (e) {
-    cancelExport();
+    cancelled = true;
     showError(`the browser wouldn't play the clip for export: ${e.message || e}`);
   }
-  frameLoop(update);
-  await new Promise((ok) => (video.onended = ok, video.paused && ok()));
+  if (!cancelled) {
+    frameLoop(update);
+    await new Promise((ok) => { endWait = ok; video.onended = ok; if (video.paused) ok(); });
+  }
   loopOn = false;
-  draw(false); // repaint so the last frame is stamped at the very end of the audio
-  await new Promise((r) => setTimeout(r, 120)); // let it reach the recorder
+  const elapsed = (performance.now() - t0) / 1000;
+  if (!cancelled) {
+    draw(false); // repaint so the last frame is stamped at the very end of the audio
+    grab();
+    await new Promise((r) => setTimeout(r, 120)); // let it reach the recorder
+  }
   if (rec.state !== "inactive") rec.stop();
   await finished;
 
   stream.getTracks().forEach((t) => t.stop());
-  video.muted = true;
-  video.onended = null;
-  exporting = false;
-  enable(true);
-  if (el.box) el.box.hidden = true;
+  finish();
   if (!cancelled && chunks.length) {
     const blob = new Blob(chunks, { type: rec.mimeType || "video/webm" });
     const ext = (rec.mimeType || "").includes("mp4") ? "mp4" : "webm";
-    if (el.download) {
-      URL.revokeObjectURL(el.download.href);
-      el.download.href = URL.createObjectURL(blob);
-      el.download.download = `${fileName}-glyphcast.${ext}`;
-      el.download.textContent = `download ${fileName}-glyphcast.${ext} (${(blob.size / 1e6).toFixed(1)} MB)`;
-      el.download.hidden = false;
-    }
+    const got = drawn / Math.max(elapsed, 0.1);
+    if (got < FPS * 0.9)
+      setNote(`this export averaged ${got.toFixed(0)} frames a second against the clip's ${FPS.toFixed(0)}, so some frames were skipped. the sound is still in sync. fewer columns or fixed detail renders faster.`);
+    URL.revokeObjectURL(el.download.href);
+    el.download.href = URL.createObjectURL(blob);
+    el.download.download = `${fileName}-glyphcast.${ext}`;
+    el.download.textContent = `download ${fileName}-glyphcast.${ext} (${(blob.size / 1e6).toFixed(1)} MB, ${Math.min(got, FPS).toFixed(0)} fps)`;
+    el.download.hidden = false;
+    el.prog.value = 100;
+    el.expStatus.textContent = "done";
   }
   await seekTo(0);
   draw(true);
@@ -384,6 +424,13 @@ function wire() {
 }
 
 async function main() {
+  if (!document.querySelector('link[rel~="icon"]')) {
+    const l = document.createElement("link");
+    l.rel = "icon";
+    l.type = "image/svg+xml";
+    l.href = "favicon.svg";
+    document.head.append(l);
+  }
   if (el.cols) {
     el.cols.max = String(MAX_COLS);
     el.cols.value = String(matchMedia("(max-width: 700px)").matches ? 80 : 120);
