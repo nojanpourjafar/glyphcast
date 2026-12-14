@@ -69,7 +69,7 @@ impl EngineOpts {
     }
     /// CLI defaults: FgBg + Adaptive.
     pub fn default_s2() -> Self {
-        EngineOpts { colors: ColorMode::FgBg, detail: Detail::Adaptive, split_on: 0.07, split_off: 0.045, style: Style::Ramp, glow: 0.5 }
+        EngineOpts { colors: ColorMode::FgBg, detail: Detail::Adaptive, split_on: 0.07, split_off: 0.045, style: Style::Ramp, glow: 0.7 }
     }
 }
 
@@ -344,7 +344,7 @@ impl GlyphEngine {
         // auto-contrast range, smoothed over time, reset on cut
         // edge-preserving smoothing, then CLAHE-like local contrast (clipped detail over a wide box) so subjects pop
         let smooth = ramp::bilateral(&cells.iter().map(|c| c.mean).collect::<Vec<_>>(), cols, rows);
-        let enh = ramp::enhance(&smooth, cols, rows, (cols / 16).clamp(3, 10), 0.9, 0.22);
+        let enh = ramp::enhance(&smooth, cols, rows, (cols / 16).clamp(3, 10), 1.1, 0.25);
         let (p_lo, p_hi) = ramp::percentiles(&enh);
         let (lo, hi) = match self.tone {
             Some((l, h)) if self.stabilize && !fresh => (l + 0.2 * (p_lo - l), h + 0.2 * (p_hi - h)),
@@ -377,11 +377,11 @@ impl GlyphEngine {
             .enumerate()
             .map(|(i, sl)| {
                 let c = &cells[i];
-                let n = 0.85 * ((enh[i] - lo) / range).clamp(0.0, 1.0).powf(g_sm); // highlights stay below the top of the ramp
+                let n = ((enh[i] - lo) / range).clamp(0.0, 1.0).powf(g_sm);
                 let pick = sl.ramp.step(n, &edges[i], c.mean < 0.03, fresh || !stab);
                 let (g, tone) = match pick {
                     ramp::Pick::Ramp(k) => (ramp_g[k], sl.ramp.tone()),
-                    ramp::Pick::Edge(k) => (edge_g[k], sl.ramp.tone()), // a stroke is never brighter than its surroundings
+                    ramp::Pick::Edge(k) => (edge_g[k], (sl.ramp.tone() + 0.12).min(1.0)), // a stroke is its local tone or a little above
                 };
                 let new = Col { fg: c.rgb, bg: [0.0; 3] };
                 sl.col.smooth(new, stab && !fresh && !moved[i]);

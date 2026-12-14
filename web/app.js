@@ -85,7 +85,7 @@ function draw(fresh = false) {
     const px = gctx.getImageData(0, 0, grab.width, grab.height).data;
     const out = engine.process_rgba(px);
     ctx.putImageData(new ImageData(new Uint8ClampedArray(out.buffer), w, h), 0, 0);
-    bloom(Number($("glow")?.value ?? 0.5));
+    bloom(Number($("glow")?.value ?? 0.7));
   }
   ms = performance.now() - t0;
   if (s.view !== "ascii") octx.drawImage(video, 0, 0, w, h);

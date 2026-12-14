@@ -7,11 +7,11 @@ pub const RAMP: &str = " .:-=+o0#";
 pub const EDGE_CHARS: [char; 5] = ['-', '\\', '|', '/', '_'];
 
 /// Edge strength (in units of the frame's contrast range) to switch an edge glyph on / keep it.
-pub const EDGE_ON: f32 = 0.14;
-const EDGE_OFF: f32 = 0.10;
+pub const EDGE_ON: f32 = 0.10;
+const EDGE_OFF: f32 = 0.07;
 
-pub const COH_ON: f32 = 0.75;
-const COH_OFF: f32 = 0.5;
+pub const COH_ON: f32 = 0.66;
+const COH_OFF: f32 = 0.48;
 /// Tone EMA weight and the extra distance (in ramp steps) a tone must move before the glyph changes.
 const TONE_EMA: f32 = 0.5;
 const TONE_HYST: f32 = 0.3;
@@ -188,7 +188,8 @@ impl RampCell {
     /// least a dim ':' so dark areas keep a faint texture instead of holes.
     pub fn step(&mut self, n: f32, e: &Edge, black: bool, fresh: bool) -> Pick {
         let top = (RAMP.len() - 1) as f32;
-        let to_f = |n: f32| if black { 0.0 } else { 2.0 + n * (top - 2.0) };
+        // glyph density rises fast at low tone (n^0.8): dark scenes stay rich in ':' '-' '=' instead of sparse '+'
+        let to_f = |n: f32| if black { 0.0 } else { 2.0 + n.powf(0.8) * (top - 2.0) };
         let strong = e.s >= EDGE_ON && e.coh >= COH_ON;
         if fresh {
             *self = RampCell { n, idx: to_f(n).round() as usize, edge: None, low: e.low > 0.6 };
@@ -225,13 +226,16 @@ impl RampCell {
 /// Glyph colour for the clean look: source hue, slightly desaturated and a touch cool, brightness follows `tone`
 /// (not saturation-boosted); bright cells drift toward white.
 pub fn boosted(rgb: [f32; 3], tone: f32) -> [f32; 3] {
+    // S-curve: darks sink, subjects rise toward near-white
     let t = tone.clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    let t = t * t * (3.0 - 2.0 * t); // twice: steep
     let l = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
     let c = [(l + (rgb[0] - l) * 0.65) * 0.96, l + (rgb[1] - l) * 0.65, (l + (rgb[2] - l) * 0.65) * 1.05];
     let mx = c.iter().cloned().fold(0.0, f32::max);
     let w = (mx / 12.0).min(1.0); // only near-black cells have a noisy hue
-    // dim floor 12% of white in the scene colour, highlights top out at 88%: soft, no clipped whites
-    let k = 255.0 * (0.12 + 0.76 * t.powf(0.8));
+    // dim floor 8% of white in the scene colour, highlights top out at 95%
+    let k = 255.0 * (0.08 + 0.87 * t);
     let white = 0.35 * t * t * t;
     c.map(|v| {
         let h = if mx > 0.0 { v / mx } else { 1.0 };
