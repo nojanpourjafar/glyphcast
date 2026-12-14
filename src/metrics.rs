@@ -172,3 +172,32 @@ impl Stats {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn flicker_bounds() {
+        let a = CellGrid::new(4, 2);
+        let mut b = a.clone();
+        assert_eq!(flicker(&a, &b), 0.0);
+        b.glyph.fill(7);
+        assert_eq!(flicker(&a, &b), 1.0);
+        let mut m = FlickerMeter::default();
+        m.push(&a);
+        m.push(&a);
+        m.push(&b);
+        assert_eq!((m.mean(), m.max()), (0.5, 1.0));
+        // split flag / sub-glyph changes count as flicker
+        let mut c = a.clone();
+        c.split[0] = true;
+        assert_eq!(flicker(&a, &c), 1.0 / 8.0);
+        let mut d = c.clone();
+        d.sub_glyph[0][3] = 9;
+        assert_eq!(flicker(&c, &d), 1.0 / 8.0);
+        d.glyph[0] = 5; // whole glyph is ignored while split
+        d.sub_glyph[0][3] = 0;
+        assert_eq!(flicker(&c, &d), 0.0);
+        assert!(Stats::default().to_kv().starts_with("frames=0\nwall_s="));
+    }
+}
