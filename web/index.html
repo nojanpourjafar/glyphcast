@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>glyphcast: turn a video into text</title>
+<meta name="description" content="turns any video into the same video drawn in text characters. runs in your browser, nothing is uploaded.">
+<link rel="preload" href="fonts/JetBrainsMono-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#drop">skip to the video picker</a>
+<main>
+<header>
+  <h1>glyph<span>cast</span></h1>
+  <p class="tag">runs in this tab. nothing is uploaded.</p>
+</header>
+
+<p class="lead">this turns any video into the same video drawn in text characters, colours kept, your sound on top. pick a clip, tune it on one frame, then export.</p>
+
+<div class="drop" id="drop">
+  <p>drop a video here, or <button type="button" class="text" id="pick">pick one</button>, or <button type="button" class="text" id="sample">try a sample</button>.</p>
+  <p class="status" id="clip-info">no video yet</p>
+  <input id="file" type="file" accept="video/*" class="vh" tabindex="-1" aria-label="video file">
+</div>
+<p class="error" id="error" role="alert" hidden></p>
+
+<figure class="demo" id="demo">
+  <video id="demo-video" src="demo.mp4" poster="demo-poster.jpg" muted loop playsinline preload="auto" aria-label="a looping example: a colourful zoom drawn entirely in text characters"></video>
+  <figcaption>what you get: a test clip, drawn in text. this is already the output.</figcaption>
+</figure>
+
+<div class="work" id="work" hidden>
+  <section aria-labelledby="h-preview" id="stage-section">
+    <h2 id="h-preview"><small>01 / preview</small>the frame, as text</h2>
+    <fieldset class="seg">
+      <legend class="vh">view</legend>
+      <label><input type="radio" name="view" id="view-ascii" checked><span>ascii</span></label><label><input type="radio" name="view" id="view-original"><span>original</span></label><label><input type="radio" name="view" id="view-split"><span>split</span></label>
+    </fieldset>
+    <figure>
+      <div class="mat" id="stage" data-view="ascii">
+        <canvas id="preview" aria-label="the current frame redrawn as coloured text characters"></canvas>
+        <canvas id="original" aria-label="the current frame, original"></canvas>
+      </div>
+      <figcaption aria-live="polite"><span id="caption-frame">frame 0</span><span id="caption-size"></span></figcaption>
+    </figure>
+    <input type="range" id="scrub" min="0" max="0" value="0" aria-label="scrub through the video" style="margin-top:8px">
+  </section>
+
+  <section aria-labelledby="h-set">
+    <h2 id="h-set"><small>02 / settings</small>how it looks</h2>
+    <dl>
+      <div class="row"><dt id="l-cols">cols</dt><dd><input type="range" id="cols" min="40" max="200" value="120" aria-labelledby="l-cols" aria-describedby="cols-out"><output id="cols-out">120 characters wide</output></dd></div>
+      <div class="row"><dt id="l-col">colours</dt><dd role="radiogroup" aria-labelledby="l-col"><label><input type="radio" name="colors" id="colors-fgbg" checked> text + background</label><label><input type="radio" name="colors" id="colors-fg"> text on black</label></dd></div>
+      <div class="row"><dt id="l-det">detail</dt><dd role="radiogroup" aria-labelledby="l-det"><label><input type="radio" name="detail" id="detail-adaptive" checked> adaptive</label><label><input type="radio" name="detail" id="detail-fixed"> fixed</label></dd></div>
+      <div class="row"><dt>stabilise</dt><dd><label><input type="checkbox" id="stabilise" checked> keep characters still between frames</label></dd></div>
+    </dl>
+    <div class="export">
+      <button type="button" class="primary" id="export" disabled>export video</button>
+      <p class="status" style="margin-top:8px">webm, with the original sound. mp4 where your browser can. it renders in real time, so keep this tab in front.</p>
+    </div>
+    <div class="export" id="export-run" aria-live="polite" hidden>
+      <progress id="progress" value="0" max="100" aria-label="export progress"></progress>
+      <p class="status"><span id="progress-text">rendering 0%</span> <button type="button" class="text" id="cancel">cancel</button></p>
+    </div>
+    <a class="btn" id="download" href="#" hidden>download</a>
+  </section>
+</div>
+
+<p class="privacy" id="privacy-note">your video is read and drawn in this tab with webassembly. no upload, no account, no tracking. close the tab and it's gone.</p>
+
+<h2><small>03 / how it works</small>what happens to each frame</h2>
+<ol>
+  <li>your browser decodes the video into frames.</li>
+  <li>each frame is cut into a grid of cells. i compare each cell's little shape to every character in the font and pick the closest, so a diagonal edge becomes <code>/</code>, not whichever letter is the right brightness.</li>
+  <li>a character only changes when the new one wins by a clear margin. that stops the shimmer.</li>
+  <li>each cell gets a text colour and a dimmed background colour. busy cells split into four smaller characters.</li>
+  <li>the frames are re-encoded, with your original sound, into a file you download.</li>
+</ol>
+
+<footer><span>made by nojan. dejavu sans mono draws the characters.</span><a href="https://github.com/nojanpourjafar/glyphcast">source on github</a></footer>
+</main>
+<script>if(!matchMedia("(prefers-reduced-motion: reduce)").matches)document.getElementById("demo-video").play().catch(()=>{})</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
